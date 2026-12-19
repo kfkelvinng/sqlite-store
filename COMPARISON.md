@@ -36,7 +36,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 | Memoize decorator, queues, ordered index | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
 | Fast bulk `update` / `clear` | ❌ (one row at a time) | ✅ | ✅ | ✅ | ✅ |
-| Query by value | ✅ `table()`: comparisons, `&` `\|` `~`, arithmetic, ranges ([table.md](table.md)); `documents().find()`: equality on JSON fields ([json.md](json.md)) | ❌ | ❌ | ❌ | Tags only |
+| Query by value | ✅ `table()`: comparisons, `&` `\|` `~`, arithmetic, ranges ([table.md](doc/table.md)); `documents().find()`: equality on JSON fields ([json.md](doc/json.md)) | ❌ | ❌ | ❌ | Tags only |
 | Tests | 137 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
 | Package installs code | ✅ | ✅ | Built in | ✅ | ✅ |
 
@@ -92,7 +92,7 @@ diskcache handles this with WAL mode, very short transactions and retries.
 2. **Table names go into SQL unescaped.** A table name taken from user input can break the query or inject SQL.
 3. **Missing open modes.** There's no `n` (start fresh) or `c` (create only if missing). Read-only mode depends on `sqlite_schema`, which needs SQLite 3.33 or later.
 4. **Slow bulk operations.** `clear()` and `update()` run one SQL statement per row. A single `DELETE` and batched inserts would be much faster.
-5. **Document queries are equality-only.** `documents().find()` matches JSON fields by equality only. For comparisons, ranges and `OR` on flat columns, use `conn.table()` ([table.md](table.md)).
+5. **Document queries are equality-only.** `documents().find()` matches JSON fields by equality only. For comparisons, ranges and `OR` on flat columns, use `conn.table()` ([table.md](doc/table.md)).
 6. **Cache features.** Expiry, size limits and eviction are only worth adding for use as a cache; otherwise diskcache already covers that.
 
 ## Roadmap
@@ -103,4 +103,4 @@ The minimum to make sqlite-store dependable:
 2. ~~Turn on WAL mode, with a configurable wait and a rollback on failed writes.~~ Done.
 3. ~~Add a test suite.~~ Done.
 
-After that, a JSON serializer option would set it apart from the alternatives. Document shelves with JSON queries are now in place ([json.md](json.md)).
+After that, a JSON serializer option would set it apart from the alternatives. Document shelves with JSON queries are now in place ([json.md](doc/json.md)).
