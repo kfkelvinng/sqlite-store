@@ -1,5 +1,8 @@
 name: Deploy to PyPI
 
+# Push a tag such as v0.2.0, matching __version__ in sqlite_shelve.py, to publish.
+# PyPI trusts this file by name (trusted publishing), so keep it called workflow.yml.
+
 on:
   push:
     tags:
@@ -10,40 +13,43 @@ jobs:
     name: upload release to PyPI
     runs-on: ubuntu-latest
     permissions:
-      id-token: write
+      contents: read
+      id-token: write  # lets pypa/gh-action-pypi-publish sign in to PyPI without a password
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
 
-      - name: deps
-        run: python -m pip install -U build
+      - name: Test
+        run: |
+          python -m pip install -U build pytest twine
+          python -m pytest -q
 
-      - name: build
+      - name: Build
         run: python -m build
 
-      - name: mint API token
-        id: mint-token
+      - name: Check the tag, the wheel and the description
         run: |
-          # retrieve the ambient OIDC token
-          resp=$(curl -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=pypi")
-          oidc_token=$(jq -r '.value' <<< "${resp}")
+          python - <<'EOF'
+          import os, re, sys, zipfile, glob
+          version = re.search(r'^__version__ = "([^"]+)"', open("sqlite_shelve.py", encoding="utf-8").read(), re.M)[1]
+          tag = os.environ["GITHUB_REF_NAME"]
+          if tag != f"v{version}":
+              sys.exit(f"::error::Tag {tag} doesn't match __version__ {version} in sqlite_shelve.py")
+          wheel, = glob.glob("dist/*.whl")
+          if "sqlite_shelve.py" not in zipfile.ZipFile(wheel).namelist():
+              sys.exit(f"::error::{wheel} has no sqlite_shelve.py")
+          print(f"{wheel} has sqlite_shelve.py {version}")
+          EOF
+          python -m twine check --strict dist/*
 
-          # exchange the OIDC token for an API token
-          resp=$(curl -X POST https://pypi.org/_/oidc/mint-token -d "{\"token\": \"${oidc_token}\"}")
-          api_token=$(jq -r '.token' <<< "${resp}")
+      - name: Install the wheel and import it
+        run: |
+          python -m venv /tmp/check
+          /tmp/check/bin/pip install dist/*.whl
+          cd /tmp && /tmp/check/bin/python -c "import sqlite_shelve as s; c = s.Connection(); c.shelve()['k'] = 1; print('imports', s.__version__)"
 
-          # mask the newly minted API token, so that we don't accidentally leak it
-          echo "::add-mask::${api_token}"
-
-          # see the next step in the workflow for an example of using this step output
-          echo "api-token=${api_token}" >> "${GITHUB_OUTPUT}"
-
-      - name: publish
-        # gh-action-pypi-publish uses TWINE_PASSWORD automatically
+      - name: Publish
         uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          password: ${{ steps.mint-token.outputs.api-token }}

@@ -16,10 +16,10 @@
 ## Install
 
 ```
-pip install git+https://github.com/kfkelvinng/sqlite-store
+pip install sqlite-store
 ```
 
-Or drop `sqlite_shelve.py` into your project, or add this repo as a git submodule.
+Then `from sqlite_shelve import Connection`. It needs only Python's standard library. To get the latest code from GitHub, `pip install git+https://github.com/kfkelvinng/sqlite-store`, or drop `sqlite_shelve.py` into your project.
 
 ## Usage
 
