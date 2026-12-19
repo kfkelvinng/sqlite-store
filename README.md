@@ -44,10 +44,21 @@ with Connection("store.db", mode="r") as conn:
 Document shelves store values as JSON text, so you can find documents by field. They work on every SQLite, using its JSON functions and indexes when available:
 
 ```python
+from sqlite_shelve import Connection, JsonUnavailableError
+
 with Connection("store.db") as conn:
-    people = conn.documents("people")
+    people = conn.documents("people")  # values stored as JSON text
     people["alice"] = {"age": 30, "address": {"city": "HK"}}
-    print(dict(people.find({"address.city": "HK"})))  # {'alice': {'age': 30, 'address': {'city': 'HK'}}}
+    people["bob"] = {"age": 25, "address": {"city": "LDN"}}
+
+    print([name for name, doc in people.find(age=30)])                 # ['alice']
+    print(dict(people.find({"address.city": "LDN"})))                  # {'bob': {'age': 25, 'address': {'city': 'LDN'}}}
+
+    print(conn.sql_json)  # True: this SQLite has JSON functions, so find() runs in SQL
+    try:
+        people.create_index("address.city")  # find() on this field now uses an index
+    except JsonUnavailableError as e:
+        print(e)  # no JSON in this SQLite: find() still works, without an index
 ```
 
 See [json.md](json.md) for queries, indexes and how it works without JSON support.
