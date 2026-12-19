@@ -12,6 +12,40 @@ pip install git+https://github.com/kfkelvinng/sqlite-store
 
 ## Usage
 
+### Resumable processing: save results as you go
+
+Replace pickling one big dict at the end with a shelve you fill one item at a time. Here each image's filename maps to a greyscale label mask for segmentation, a NumPy array. Each result is saved as soon as it's computed, so if the run crashes, rerunning the same loop skips the finished images and picks up where it left off. NumPy is only needed by this example, not by sqlite-store.
+
+```python
+from pathlib import Path
+
+import numpy as np
+
+from sqlite_shelve import Connection, SqliteShelve
+
+# Instead of building one big dict and pickling it at the end:
+#
+#     labels = {path.name: segment(path) for path in images}
+#     pickle.dump(labels, open("labels.pkl", "wb"))  # crash before this: everything lost
+#
+# store each result as soon as it's ready. If the run crashes, run it again:
+# finished images are skipped, and it picks up where it left off.
+images = sorted(Path("images").glob("*.png"))
+
+with Connection("labels.db") as conn:
+    labels: SqliteShelve[np.ndarray] = conn.shelve("labels")  # filename -> label mask
+    for path in images:
+        if path.name in labels:
+            continue  # done in an earlier run
+        labels[path.name] = segment(path)  # your model: an H x W uint8 array, one grey level per class
+        conn.flush()  # saved now, so a crash after this line keeps it
+
+    mask = labels[images[0].name]  # comes back as the same NumPy array
+    print(mask.dtype, mask.shape, np.unique(mask))  # e.g. uint8 (4, 6) [0 1 2]
+```
+
+`flush()` after every item is what makes the work survive a hard crash (a killed process or a power cut), not just a Python exception. For very fast loops, flushing every 100 items instead is quicker and loses at most 100 on a crash.
+
 ### Shelve: store any pickle-able object
 
 A shelve works like Python's `shelve`: a dict whose values can be anything `pickle` handles (dataclasses, datetimes, sets, bytes) and are saved gzip-compressed. Writes are saved on `flush()`, `close()` or leaving a `with` block, and `acquire()` saves at once.
