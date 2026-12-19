@@ -69,35 +69,32 @@ Decoding and transforming images in `__getitem__` repeats the same work every ep
 
 ```python
 import csv
-import os
 
+import torch
 from torch.utils.data import Dataset
 from torchvision.io import read_image
+from torchvision.transforms import v2
+
+transform = v2.Compose([v2.Resize((224, 224), antialias=True), v2.ToDtype(torch.float32, scale=True)])
 
 
 class CustomImageDataset(Dataset):
-    def __init__(self, annotations_file, img_dir, transform=None):
-        with open(annotations_file, newline="") as f:
+    def __init__(self):
+        with open("labels.csv", newline="") as f:
             self.img_labels = [(name, int(label)) for name, label in csv.reader(f)]
-        self.img_dir = img_dir
-        self.transform = transform
 
     def __len__(self):
         return len(self.img_labels)
 
     def __getitem__(self, idx):
         name, label = self.img_labels[idx]
-        image = read_image(os.path.join(self.img_dir, name))  # decode the file...
-        if self.transform:
-            image = self.transform(image)                     # ...and preprocess it, every epoch
-        return image, label
+        return transform(read_image(f"images/{name}")), label  # decode and preprocess, every epoch
 ```
 
 **After:** each image is preprocessed once, then read from `preprocessed.db`.
 
 ```python
 import csv
-import os
 
 import torch
 from torch.utils.data import DataLoader, Dataset
@@ -106,42 +103,34 @@ from torchvision.transforms import v2
 
 from sqlite_shelve import Connection
 
+transform = v2.Compose([v2.Resize((224, 224), antialias=True), v2.ToDtype(torch.float32, scale=True)])
+
 
 class CustomImageDataset(Dataset):
-    def __init__(self, annotations_file, img_dir, transform=None, cache_file="preprocessed.db"):
-        with open(annotations_file, newline="") as f:
+    def __init__(self):
+        with open("labels.csv", newline="") as f:
             self.img_labels = [(name, int(label)) for name, label in csv.reader(f)]
-        self.img_dir = img_dir
-        self.transform = transform
-        self.cache_file = cache_file
-        self._cache = None  # opened lazily, once in each DataLoader worker process
+        self.conn = self.cache = None  # opened lazily, once in each DataLoader worker
 
     def __getstate__(self):  # workers get a copy without the open connection
-        return {**self.__dict__, "_cache": None, "_conn": None}
+        return {**self.__dict__, "conn": None, "cache": None}
 
     def __len__(self):
         return len(self.img_labels)
 
     def __getitem__(self, idx):
         name, label = self.img_labels[idx]
-        if self._cache is None:
-            self._conn = Connection(self.cache_file, timeout=60)  # workers share one file
-            self._cache = self._conn.shelve("images")
-        if name in self._cache:
-            return self._cache[name], label  # preprocessed in an earlier epoch or run
-        image = read_image(os.path.join(self.img_dir, name))
-        if self.transform:
-            image = self.transform(image)
-        self._cache[name] = image  # a torch.Tensor, pickled and gzip-compressed
-        self._conn.flush()         # saved now: survives a crash, visible to other workers
-        return image, label
+        if self.cache is None:
+            self.conn = Connection("preprocessed.db", timeout=60)  # workers share one file
+            self.cache = self.conn.shelve("images")
+        if name not in self.cache:
+            self.cache[name] = transform(read_image(f"images/{name}"))  # preprocess once
+            self.conn.flush()  # saved now: survives a crash, visible to other workers
+        return self.cache[name], label
 
 
 if __name__ == "__main__":  # needed for DataLoader workers on Windows and macOS
-    transform = v2.Compose([v2.Resize((224, 224), antialias=True), v2.ToDtype(torch.float32, scale=True)])
-    dataset = CustomImageDataset("labels.csv", "images", transform=transform)
-    loader = DataLoader(dataset, batch_size=4, num_workers=2)
-
+    loader = DataLoader(CustomImageDataset(), batch_size=4, num_workers=2)
     for epoch in range(3):
         for images, labels in loader:  # epoch 1 preprocesses; later epochs, and reruns, read the cache
             pass                       # train here
