@@ -45,13 +45,13 @@ class Connection:
         return self._conn.execute("PRAGMA table_list").fetchall()
 
     def table_info(self, table_name):
-        return self._conn(f"PRAGMA table_info([{table_name}]);").fetchall()
+        return self._conn.execute(f"PRAGMA table_info([{table_name}]);").fetchall()
 
-from typing import TypeVar, Generic
+from typing import TypeVar, MutableMapping
 
 V = TypeVar('V')
 
-class SqliteShelve(Generic[V]):
+class SqliteShelve(MutableMapping[str, V]):
     def __init__(self, _conn_sh: "Connection", table_name: str = None):
         self.table_name = "SHELVE" if table_name is None else table_name
         self._conn = _conn_sh._conn
@@ -66,8 +66,13 @@ class SqliteShelve(Generic[V]):
         self._conn_sh.flush()
 
     def __getitem__(self, item: str) -> V:
-        name, blb = self._conn.execute(f"SELECT NAME, DATA FROM {self.table_name} WHERE NAME=?", [item]).fetchone()
-        return self._decompress(blb)
+        row = self._conn.execute(f"SELECT DATA FROM {self.table_name} WHERE NAME=?", [item]).fetchone()
+        if row is None:
+            raise KeyError(item)
+        return self._decompress(row[0])
+
+    def __iter__(self):
+        return self.keys()
 
     @staticmethod
     def _decompress(blb):
