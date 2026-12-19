@@ -14,10 +14,11 @@ with Connection("store.db") as conn:
     print(list(t[(t.x > t.y) & (t.x > 3)]))        # [{'id': 1, 'x': 5, 'y': 2, 'label': None}]
     print(len(t[t.label.isnull()]))                # 2
     print([row["x"] for row in t[t.x.between(2, 8)]])  # [5, 7]
+    print(t.max("x"), t[t.x > 3].mean("x"))         # 7 6.0, each one SQL query
 
     t[t.x > 4] = {"checked": True}  # update the matching rows, adding a "checked" column
     del t[t.y > 8]                  # delete the matching rows
-    t.create_index("x")             # queries on x no longer scan every row
+    t.create_index("x")             # queries on x can use the index; explain() shows if they do
     print(t.columns, len(t))        # ['x', 'y', 'label', 'checked'] 2
 ```
 
@@ -57,6 +58,9 @@ Values must be `int`, `float`, `str`, `bytes`, `bool` or `None`; anything else r
 | `len(sel)` | Number of matching rows, counted in SQL. |
 | `sel[condition]` | Narrow a selection further (both conditions must match). |
 | `sel[["x", "y"]]` | Only those columns in each row. |
+| `sel.max("x")`, `sel.min("x")` | Largest or smallest value in the matching rows, skipping missing values; `None` if there are none. One `SELECT MAX(...)` query, which reads a single index entry when the column is indexed. |
+| `sel.sum("x")`, `sel.mean("x")` | Total (`0` if there are no values) or average (`None` if there are none), skipping missing values. |
+| `t.max("x")`, `t.min`, `t.sum`, `t.mean` | The same over the whole table. Each takes a column name or an expression, like `t.max(t.x + t.y)`. |
 | `sel.update({...})`, `sel.delete()` | Same as assigning or deleting `t[condition]`; return the number of rows changed. |
 
 ### Building conditions
@@ -76,8 +80,50 @@ Values must be `int`, `float`, `str`, `bytes`, `bool` or `None`; anything else r
 
 | Operation | What it does |
 |---|---|
-| `t.create_index("x")` | Index a column so conditions on it don't scan every row; returns the index name (`<table>__x`). Calling it again is harmless. |
+| `t.create_index("x")` | Index a column so conditions on it needn't read every row (check with `explain()`); returns the index name (`<table>__x`). Calling it again is harmless. |
 | `t.create_index("x", "y")` | One index over several columns. |
+
+### Seeing the SQL
+
+| Operation | What it does |
+|---|---|
+| `sel.sql` | The `SELECT` that iterating `sel` runs, with its values written in. Nothing is run. |
+| `sel.explain()` | That SQL and SQLite's plan for it, without running it. `print()` it, or read `.sql`, `.plan` (a list of steps) and `.uses_index`. |
+| `with conn.trace() as statements:` | Record every statement the connection runs inside the block, in order: reads, writes, column changes, commits, and shelve and document operations too. `statements.sql` lists just the SQL. |
+| `conn.trace(explain=True)` | Also add each query's plan when the block ends. |
+| `Connection(log_sql=True)` | Log every statement the connection ever runs. |
+
+`trace()` and `log_sql` log each statement to the `sqlite_shelve` logger at `DEBUG` level, so `logging.basicConfig(level=logging.DEBUG)` prints them. Tracing is off unless you ask for it, because it slows small queries a little.
+
+## Seeing the SQL that runs
+
+```python
+import logging
+from sqlite_shelve import Connection
+
+with Connection() as conn:  # in memory, so each run starts empty
+    t = conn.table("points")
+    t.extend([{"x": i % 10, "y": i % 7} for i in range(1000)])
+    sel = t[(t.x > t.y) & (t.x == 4)]
+
+    print(sel.explain())  # the SQL and SQLite's plan, without running the query
+    # SELECT "id", "x", "y" FROM "points" WHERE (("x" > "y") AND ("x" = 4)) ORDER BY "id"
+    #   SCAN points
+    t.create_index("x")
+    print(sel.explain().plan)  # ['SEARCH points USING INDEX points__x (x=?)']
+
+    with conn.trace() as statements:  # record every statement the block runs
+        rows = list(sel)
+        t[t.x == 9] = {"flag": True}
+    print(statements.sql[-1])  # UPDATE "points" SET "flag" = 1 WHERE ("x" = 9)
+
+    logging.basicConfig(level=logging.DEBUG)  # trace() also logs each statement here
+    with conn.trace(explain=True) as statements:  # and adds each query's plan when it ends
+        del t[t.y == 0]
+    print(statements[-1].plan)  # ['SCAN points']
+```
+
+In a plan, `SEARCH ... USING INDEX` reads only the matching rows, and `SCAN` reads every row.
 
 ## How it works
 
@@ -91,4 +137,8 @@ Values must be `int`, `float`, `str`, `bytes`, `bool` or `None`; anything else r
 - **Parentheses.** `t[t.x > t.y & t.x > 3]` raises `TypeError`, because Python reads it as the chained comparison `t.x > (t.y & t.x) > 3`. Write `t[(t.x > t.y) & (t.x > 3)]`. Python's `and`, `or` and `not` raise the same error; use `&`, `|` and `~`.
 - **Missing values match nothing.** A comparison involving `None` is neither true nor false in SQL, so a row without `y` is in neither `t[t.y > 3]` nor `t[~(t.y > 3)]`. Use `isnull()` to find those rows.
 - **Booleans come back as integers.** `True` is stored and read back as `1`.
+- **`list(sel)` counts first.** Python's `list()` asks for `len()` before reading the rows, so it runs a `SELECT COUNT(*)` as well. `list(iter(sel))` and `for row in sel` run only the `SELECT`.
+- **One-sided ranges may not use an index.** Rows come back in `id` order, so for a condition like `t.x > 8` SQLite reads the table in that order instead of using an index on `x`. Equality, `between()` and `max()` / `min()` / `sum()` / `mean()` (which need no order) use the index. `explain()` and `trace(explain=True)` show which you get.
+- **Use `sel.max("x")`, not `max(...)`.** Python's own `max()` and `min()` read every matching row into Python to compare them, and `max(sel)` raises `TypeError`, because rows are dicts.
+- **`max`, `min`, `sum` and `mean` are table methods,** so a column with one of those names needs `t["max"]`, as with `t["append"]`.
 - **Mixed types.** Columns have no type, and SQLite ranks numbers below all text, so `'7'` (text) counts as greater than `3`. Keep each column to one type.

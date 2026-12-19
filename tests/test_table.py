@@ -249,3 +249,45 @@ def test_with_block_flushes(tmp_path):
         t.append({"x": 1})
     assert not conn._conn.in_transaction
     conn.close()
+
+
+# --- aggregates ---------------------------------------------------------------
+
+def test_aggregates_over_the_whole_table(t):
+    assert (t.max("x"), t.min("x"), t.sum("x"), t.mean("x")) == (7, 1, 17, 4.25)
+
+
+def test_aggregates_over_a_selection(t):
+    sel = t[t.x > 3]
+    assert (sel.max("x"), sel.min("x"), sel.sum("x"), sel.mean("x")) == (7, 4, 16, 16 / 3)
+    assert sel[t.label.notnull()].max("x") == 7
+
+
+def test_aggregates_skip_missing_values(t):
+    assert (t.max("y"), t.min("y"), t.sum("y"), t.mean("y")) == (9, 2, 15, 5.0)  # row 3 has no y
+
+
+def test_aggregates_with_nothing_to_aggregate(t):
+    empty = t[t.x > 100]
+    assert (empty.max("x"), empty.min("x"), empty.sum("x"), empty.mean("x")) == (None, None, 0, None)
+    assert (t.max("nope"), t.sum("nope"), t.mean("nope")) == (None, 0, None)
+
+
+def test_aggregates_of_expressions(t):
+    assert t.max(t.x + t.y) == 10  # 5+2, 1+9, 4+4; row 3 has no y
+    assert t[t.x > 3].sum(t.x * 2) == 32
+    assert t.mean(t.x / 2) == 2.125
+    assert t.max(t["x"]) == 7
+
+
+def test_aggregate_rejects_other_arguments(t):
+    with pytest.raises(TypeError):
+        t.max(3)
+    with pytest.raises(ValueError):
+        t.max("")
+
+
+def test_aggregate_names_shadow_columns(t):
+    row_id = t.append({"max": 1})
+    assert ids(t[t["max"] == 1]) == [row_id]
+    assert t.max("max") == 1

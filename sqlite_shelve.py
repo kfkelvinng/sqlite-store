@@ -2,18 +2,102 @@ import pickle
 import bz2
 import gzip
 import json
+import logging
 import re
 
 import sqlite3
+
+
+logger = logging.getLogger("sqlite_shelve")
 
 
 class JsonUnavailableError(RuntimeError):
     """Raised when an operation needs SQLite's JSON functions and they are missing."""
 
 
+def _sql_literal(value) -> str:
+    """Write a value as an SQL literal, for showing queries to people (queries bind values)."""
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if value != value:
+            return "NULL"  # SQLite stores NaN as NULL
+        if value in (float("inf"), float("-inf")):
+            return "9e999" if value > 0 else "-9e999"
+        return repr(value)
+    if isinstance(value, bytes):
+        return "X'" + value.hex().upper() + "'"
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+class Statement:
+    """An SQL statement and, when it was explained, SQLite's plan for running it.
+
+    plan is a list of steps such as "SEARCH points USING INDEX points__x (x>?)":
+    SEARCH ... USING INDEX means an index is used, SCAN means every row is read.
+    """
+
+    def __init__(self, sql: str, plan: "Optional[list]" = None):
+        self.sql, self.plan = sql, plan
+
+    @property
+    def uses_index(self) -> bool:
+        """True if a step of the plan uses an index or looks rows up by id."""
+        return any(re.search(r"\bUSING\b.*\b(INDEX|PRIMARY KEY)\b", step) for step in self.plan or [])
+
+    def __str__(self):
+        lines = [self.sql]
+        for step in self.plan or []:
+            lines.append("  " + step)
+        return "\n".join(lines)
+
+    def __repr__(self):
+        return f"Statement({self.sql!r}, plan={self.plan!r})"
+
+    def __eq__(self, other):
+        if isinstance(other, str):
+            return self.sql == other
+        return isinstance(other, Statement) and (self.sql, self.plan) == (other.sql, other.plan)
+
+    __hash__ = None
+
+
+class Trace(list):
+    """The statements a conn.trace() block ran, in order, as Statement objects."""
+
+    @property
+    def sql(self) -> list:
+        """Just the SQL of each statement."""
+        return [s.sql for s in self]
+
+    def __str__(self):
+        return "\n".join(str(s) for s in self)
+
+
+class _Tracing:
+    def __init__(self, conn: "Connection", explain: bool):
+        self._conn, self._explain, self.trace = conn, explain, Trace()
+
+    def __enter__(self) -> Trace:
+        self._conn._tracers.append(self.trace)
+        self._conn._update_trace_callback()
+        return self.trace
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self._conn._tracers.remove(self.trace)
+        self._conn._update_trace_callback()
+        if self._explain and self._conn._conn is not None:
+            for statement in self.trace:
+                statement.plan = self._conn._plan(statement.sql)
+
+
 class Connection:
     def __init__(self, path_str=":memory:", mode="rw", timeout: float = 5.0, wal: bool = True,
-                 sql_json: "Optional[bool]" = None):
+                 sql_json: "Optional[bool]" = None, log_sql: bool = False):
         """Open a store.
 
         timeout: seconds to wait for another connection's write lock before
@@ -25,9 +109,14 @@ class Connection:
             None (default) uses them when this SQLite has them, and otherwise
             filters in Python. False always filters in Python. True requires
             them and raises JsonUnavailableError if they are missing.
+        log_sql: log every statement this connection runs to the "sqlite_shelve"
+            logger at DEBUG level. To see statements only for a while, use
+            "with conn.trace():" instead. Logging statements slows small queries a little.
         """
         self._conn = None
         self._sql_json = sql_json
+        self._log_sql = log_sql
+        self._tracers = []
         if "w" not in mode:
             import pathlib
             uri_str = pathlib.Path(path_str).absolute().as_uri() + "?mode=ro"
@@ -36,6 +125,7 @@ class Connection:
             self._conn = sqlite3.Connection(path_str, timeout=timeout, check_same_thread=False)
             if wal and path_str != ":memory:":
                 self._conn.execute("PRAGMA journal_mode=WAL")
+        self._update_trace_callback()
         if sql_json is None:
             self._sql_json = self.sqlite_has_json()
         elif sql_json and not self.sqlite_has_json():
@@ -78,6 +168,46 @@ class Connection:
 
     def flush(self):
         self._conn.commit()
+
+    # --- seeing the SQL that runs ---------------------------------------------
+
+    def trace(self, explain: bool = False) -> _Tracing:
+        """Record every statement run on this connection inside a with block.
+
+            with conn.trace() as statements:
+                rows = list(t[t.x > 3])
+            print(statements)
+
+        Each statement is also logged to the "sqlite_shelve" logger at DEBUG level
+        as it runs. With explain=True, SQLite's plan for each query is added when
+        the block ends, to show which ones use an index.
+        """
+        return _Tracing(self, explain)
+
+    def _update_trace_callback(self):
+        if self._conn is not None:
+            on = self._log_sql or bool(self._tracers)
+            self._conn.set_trace_callback(self._on_statement if on else None)
+
+    def _on_statement(self, sql: str):
+        logger.debug("%s", sql.strip())
+        for trace in self._tracers:
+            trace.append(Statement(sql.strip()))
+
+    def _plan(self, sql: str, params=()) -> "Optional[list]":
+        """SQLite's plan for a statement, as indented steps; None if it has no plan."""
+        if not re.match(r"\s*(SELECT|UPDATE|DELETE|INSERT|REPLACE|WITH)\b", sql, re.I):
+            return None
+        try:  # SQLite doesn't pass EXPLAIN statements to the trace callback, so traces skip this
+            rows = self._conn.execute("EXPLAIN QUERY PLAN " + sql, params).fetchall()
+        except sqlite3.Error:
+            return None  # e.g. its table was dropped later in the block
+        depth = {0: -1}
+        steps = []
+        for node, parent, _, detail in rows:
+            depth[node] = depth.get(parent, -1) + 1
+            steps.append("  " * depth[node] + detail)
+        return steps
 
     def _write(self, sql: str, params=()):
         """Run a write statement.
@@ -358,7 +488,8 @@ class Expr:
     """
     __hash__ = None
 
-    def _compile(self, columns) -> Tuple[str, list]:
+    def _compile(self, columns, inline=False) -> Tuple[str, list]:
+        """SQL for this expression and its bound values; with inline, values are written into the SQL."""
         raise NotImplementedError
 
     def __bool__(self):
@@ -421,7 +552,7 @@ class _Col(Expr):
         _quote(name)
         self.name = name
 
-    def _compile(self, columns):
+    def _compile(self, columns, inline=False):
         # a column no row has set yet reads as NULL, like a missing value
         return (_quote(self.name) if self.name in columns else "NULL"), []
 
@@ -436,13 +567,15 @@ class _Op(Expr):
             if not isinstance(o, Expr):
                 _check_value(o, "query value")
 
-    def _compile(self, columns):
+    def _compile(self, columns, inline=False):
         parts, params = [], []
         for o in self.operands:
             if isinstance(o, Expr):
-                sql, p = o._compile(columns)
+                sql, p = o._compile(columns, inline)
                 parts.append(sql)
                 params.extend(p)
+            elif inline:
+                parts.append(_sql_literal(o))
             else:
                 parts.append("?")
                 params.append(o)
@@ -473,12 +606,14 @@ class Table:
     def _all_columns(self) -> set:
         return set(self.columns) | {"id"}
 
-    def _add_columns(self, names):
+    def _add_columns(self, names) -> set:
+        """Add the columns that don't exist yet; return every column, with "id"."""
         existing = self._all_columns()
         for name in names:
             if name not in existing:
                 self._conn_sh._write(f"ALTER TABLE {self._sql_name} ADD COLUMN {_quote(name)}")
                 existing.add(name)
+        return existing
 
     def __getattr__(self, name: str) -> Expr:
         if name.startswith("_"):
@@ -509,10 +644,10 @@ class Table:
         return [self.append(row) for row in rows]
 
     # reading
-    def _where(self, condition: Optional[Expr]):
+    def _where(self, condition: Optional[Expr], existing: set, inline=False):
         if condition is None:
             return "", []
-        sql, params = condition._compile(self._all_columns())
+        sql, params = condition._compile(existing, inline)
         return f" WHERE {sql}", params
 
     def __getitem__(self, key):
@@ -522,10 +657,9 @@ class Table:
         if isinstance(key, Expr):
             return Selection(self, key)
         if isinstance(key, int) and not isinstance(key, bool):
-            rows = list(Selection(self, _Col("id") == key))
-            if not rows:
-                raise KeyError(key)
-            return rows[0]
+            for row in Selection(self, _Col("id") == key):
+                return row
+            raise KeyError(key)
         raise TypeError("index a table with a column name, a condition such as t.x > 3, or a row id")
 
     def __setitem__(self, key, values: Mapping):
@@ -553,6 +687,22 @@ class Table:
 
     def __len__(self):
         return len(Selection(self, None))
+
+    def max(self, column):
+        """The largest value of a column, or of an expression such as t.x + t.y. See Selection.max."""
+        return Selection(self, None).max(column)
+
+    def min(self, column):
+        """The smallest value of a column or expression. See Selection.min."""
+        return Selection(self, None).min(column)
+
+    def sum(self, column):
+        """The total of a column or expression. See Selection.sum."""
+        return Selection(self, None).sum(column)
+
+    def mean(self, column):
+        """The average of a column or expression. See Selection.mean."""
+        return Selection(self, None).mean(column)
 
     def create_index(self, *columns: str) -> str:
         """Index one or more columns, so queries on them don't scan every row. Returns the index name."""
@@ -584,22 +734,75 @@ class Selection:
             return Selection(self._table, self._condition, list(key))
         raise TypeError("index a selection with a condition or a list of column names")
 
-    def __iter__(self) -> Iterator[dict]:
+    def _select(self, inline=False):
+        """The SELECT for these rows, its values, and the names of the columns it returns."""
         t = self._table
-        existing = t._all_columns()
-        names = ["id"] + t.columns if self._columns is None else list(self._columns)
+        columns = t.columns
+        existing = set(columns) | {"id"}
+        names = ["id"] + columns if self._columns is None else list(self._columns)
         select = ", ".join(_quote(n) if n in existing else "NULL" for n in names)
-        where, params = t._where(self._condition)
-        cursor = t._conn.execute(f'SELECT {select} FROM {t._sql_name}{where} ORDER BY "id"', params)
+        where, params = t._where(self._condition, existing, inline)
+        return f'SELECT {select} FROM {t._sql_name}{where} ORDER BY "id"', params, names
+
+    @property
+    def sql(self) -> str:
+        """The SELECT that iterating runs, with its values written in. Nothing is run."""
+        return self._select(inline=True)[0]
+
+    def explain(self) -> Statement:
+        """The SELECT that iterating runs and SQLite's plan for it, without running it.
+
+        print(sel.explain()) shows whether an index is used: "SEARCH ... USING INDEX"
+        reads only matching rows, "SCAN" reads every row. len(sel) uses the same WHERE.
+        """
+        sql, params, _ = self._select()
+        return Statement(self._select(inline=True)[0], self._table._conn_sh._plan(sql, params))
+
+    def __iter__(self) -> Iterator[dict]:
+        sql, params, names = self._select()
+        cursor = self._table._conn.execute(sql, params)
         return (dict(zip(names, row)) for row in cursor)
 
     def __len__(self):
-        where, params = self._table._where(self._condition)
-        return self._table._conn.execute(f"SELECT COUNT(*) FROM {self._table._sql_name}{where}",
-                                         params).fetchone()[0]
+        t = self._table
+        where, params = t._where(self._condition, t._all_columns())
+        return t._conn.execute(f"SELECT COUNT(*) FROM {t._sql_name}{where}", params).fetchone()[0]
 
     def __repr__(self):
         return f"<Selection of {len(self)} rows from {self._table.table_name!r}>"
+
+    # aggregates: one SQL query each, which uses an index when SQLite can
+    def _aggregate(self, template: str, column):
+        t = self._table
+        if isinstance(column, str):
+            column = _Col(column)
+        if not isinstance(column, Expr):
+            raise TypeError(f"pass a column name or an expression such as t.x + t.y, not {column!r}")
+        existing = t._all_columns()
+        value_sql, value_params = column._compile(existing)
+        where, params = t._where(self._condition, existing)
+        sql = f"SELECT {template.format(value_sql)} FROM {t._sql_name}{where}"
+        return t._conn.execute(sql, value_params + params).fetchone()[0]
+
+    def max(self, column):
+        """The largest value of a column (a name, or an expression such as t.x + t.y) in these rows.
+
+        Missing values are skipped; None if no row has a value. Runs SELECT MAX(...),
+        which reads one index entry when the column is indexed.
+        """
+        return self._aggregate("MAX({})", column)
+
+    def min(self, column):
+        """The smallest value of a column or expression in these rows; None if no row has a value."""
+        return self._aggregate("MIN({})", column)
+
+    def sum(self, column):
+        """The total of a column or expression in these rows, skipping missing values; 0 if none."""
+        return self._aggregate("COALESCE(SUM({}), 0)", column)
+
+    def mean(self, column):
+        """The average of a column or expression in these rows, skipping missing values; None if none."""
+        return self._aggregate("AVG({})", column)
 
     def update(self, values: Mapping) -> int:
         """Set columns on every matching row; returns how many rows changed."""
@@ -607,14 +810,14 @@ class Selection:
         t._check_row(values)
         if not values:
             return 0
-        t._add_columns(values.keys())
+        existing = t._add_columns(values.keys())
         sets = ", ".join(f"{_quote(k)} = ?" for k in values)
-        where, params = t._where(self._condition)
+        where, params = t._where(self._condition, existing)
         return t._conn_sh._write(f"UPDATE {t._sql_name} SET {sets}{where}",
                                  list(values.values()) + params).rowcount
 
     def delete(self) -> int:
         """Delete every matching row; returns how many were deleted."""
         t = self._table
-        where, params = t._where(self._condition)
+        where, params = t._where(self._condition, t._all_columns())
         return t._conn_sh._write(f"DELETE FROM {t._sql_name}{where}", params).rowcount
