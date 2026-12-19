@@ -102,65 +102,6 @@ with Connection("labels.db") as conn:
 ```
 
 `flush()` per item is what survives a hard crash, like a killed process or a power cut. In very fast loops, flush every 100 items instead.
-
-### Store any Python object
-
-Web pages fetched with a [Selenium](https://www.selenium.dev/) driver: the HTML, a PNG screenshot, the set of links and a timestamp, stored as one dataclass. You don't need Selenium to use sqlite-store; `driver` is whatever WebDriver you already have.
-
-```python
-from dataclasses import dataclass
-from datetime import datetime, timezone
-
-from sqlite_shelve import Connection, SqliteShelve
-
-
-@dataclass
-class Page:
-    url: str
-    title: str
-    html: str
-    screenshot: bytes
-    links: set
-    fetched_at: datetime
-
-
-def crawl(driver, url: str) -> Page:
-    """driver: a Selenium WebDriver you've already created, e.g. webdriver.Chrome()."""
-    driver.get(url)
-    return Page(
-        url=driver.current_url,
-        title=driver.title,
-        html=driver.page_source,
-        screenshot=driver.get_screenshot_as_png(),
-        links={a.get_attribute("href") for a in driver.find_elements("tag name", "a")},
-        fetched_at=datetime.now(timezone.utc),
-    )
-
-
-# Several crawler processes can share one file; wait up to 30 s for another writer
-with Connection("crawl.db", timeout=30) as conn:
-    pages: SqliteShelve[Page] = conn.shelve("pages")  # one table per shelve
-    claims = conn.shelve("claims")
-
-    url = "https://example.com/"
-    # acquire() stores only if absent and saves at once: one process claims each URL
-    if url not in pages and claims.acquire(url, "worker-1"):
-        pages[url] = crawl(driver, url)
-        conn.flush()  # save now, without closing
-
-    page = pages[url]  # the same Page object back, set and datetime included
-    print(page.title, type(page.links).__name__, page.fetched_at.tzinfo)  # Example Domain set UTC
-    print(pages.get("https://missing.example/", "not crawled"))           # not crawled
-    print(sorted(pages))                                                  # ['https://example.com/']
-
-# Read-only, e.g. from a separate analysis job
-with Connection("crawl.db", mode="r") as conn:
-    for url, page in conn.shelve("pages", mode="r").items():
-        print(url, page.title, len(page.screenshot), "bytes of PNG")
-```
-
-As with `pickle`, a stored class like `Page` must be importable wherever you read it back.
-
 ### Query JSON documents
 
 Document shelves store values as JSON text, so you can find them by field. They use SQLite's JSON functions and indexes when available, and filter in Python when not.
