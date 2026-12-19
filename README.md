@@ -2,7 +2,7 @@
 
 ![Tests](https://github.com/kfkelvinng/sqlite-store/actions/workflows/tests.yml/badge.svg)
 
-**A Python dict that lives in a SQLite file.** Store any pickle-able object, pick up where you left off after a crash, and query JSON documents. One file, no dependencies.
+**A Python dict that lives in a compressed SQLite file.** Store any pickle-able object, pick up where you left off after a crash, and query JSON documents. One file, no dependencies.
 
 ```python
 from sqlite_shelve import Connection
@@ -16,7 +16,8 @@ with Connection("results.db") as conn:
 ```
 
 - **A drop-in dict:** `[]`, `in`, `len`, `get`, `update`, iteration, and `SqliteShelve[T]` type hints.
-- **Anything pickle can store:** NumPy arrays, dataclasses, datetimes, sets and bytes, gzip-compressed.
+- **Compressed on disk:** every value is pickled, then gzip-compressed. In a test with segmentation masks and HTML pages, the file was 56x smaller than Python's `shelve`.
+- **Anything pickle can store:** NumPy arrays, dataclasses, datetimes, sets and bytes.
 - **Crash-safe and resumable:** every `flush()` is on disk, so a rerun skips finished work.
 - **Many shelves in one file:** several processes can share it, and `acquire()` lets exactly one of them claim a key.
 - **JSON documents:** look values up by field with `find()`, with indexes when SQLite supports JSON.
@@ -30,6 +31,47 @@ pip install git+https://github.com/kfkelvinng/sqlite-store
 Or drop `sqlite_shelve.py` into your project, or add this repo as a git submodule.
 
 ## Examples
+
+### Coming from Python's `shelve`
+
+The [example from Python's `shelve` docs](https://docs.python.org/3/library/shelve.html#example), line for line. The API is the same; the difference is on disk.
+
+```python
+from sqlite_shelve import Connection
+
+key, data = "report", {"rows": list(range(10_000))}
+
+with Connection("store.db") as conn:  # open: one SQLite file, no suffixes added
+    d = conn.shelve()
+
+    d[key] = data              # store data at key, overwriting any old value;
+                               # pickled, then gzip-compressed on disk
+    data = d[key]              # retrieve a COPY of data at key (KeyError if no such key)
+    del d[key]                 # delete data stored at key (KeyError if no such key)
+
+    flag = key in d            # True if the key exists
+    klist = list(d.keys())     # a list of all existing keys
+
+    # Values are copies, as with shelve opened without writeback=True:
+    d["xx"] = [0, 1, 2]        # this works as expected, but...
+    d["xx"].append(3)          # *this doesn't!* d["xx"] is STILL [0, 1, 2]
+
+    temp = d["xx"]             # extract the copy
+    temp.append(5)             # mutate the copy
+    d["xx"] = temp             # store it back to persist it
+    print(d["xx"])             # [0, 1, 2, 5]
+
+# Leaving the with block saves and closes the file (or call conn.flush() / conn.close())
+```
+
+**Smaller files.** Every value is gzip-compressed before it's written. The same data, saved with Python 3.11 on Windows:
+
+| 100 segmentation masks (512×512 `uint8`) + 100 HTML pages | On disk |
+|---|---|
+| Python's `shelve` (`dbm.dumb` backend, 3 files) | 28.6 MB |
+| sqlite-store (1 file) | 0.51 MB, **56x smaller** |
+
+The test data is synthetic; real data usually compresses less, and data that's already compressed (JPEG, PNG bytes) barely shrinks. Python's `shelve` also has a `writeback=True` mode; sqlite-store doesn't, so reassign a value after changing it, as above.
 
 ### Resume after a crash
 
@@ -157,8 +199,7 @@ More in [json.md](json.md): every supported operation, indexes, and how it works
 
 ## Comparison
 
-<details>
-<summary>How sqlite-store compares with Yelp's sqlite3dbm, Python's <code>dbm.sqlite3</code>, sqlitedict and diskcache</summary>
+How sqlite-store compares with Yelp's sqlite3dbm, Python's `dbm.sqlite3`, sqlitedict and diskcache:
 
 | Feature | sqlite-store | Yelp | stdlib `dbm.sqlite3` | sqlitedict | diskcache |
 |---|---|---|---|---|---|
@@ -181,7 +222,5 @@ More in [json.md](json.md): every supported operation, indexes, and how it works
 | Query by value (document store) | ✅ `documents().find()`, in SQL or with a Python fallback ([json.md](json.md)) | ❌ | ❌ | ❌ | Tags only |
 | Tests | 82 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
 | Package installs code | ✅ | ✅ | Built in | ✅ | ✅ |
-
-</details>
 
 [Read more in COMPARISON.md](COMPARISON.md): what each library is, a detailed side-by-side with Yelp's sqlite3dbm, fixed problems, known gaps and the roadmap.
