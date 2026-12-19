@@ -1,22 +1,41 @@
-# A Shelve and Document Store backed by Sqlite3
+# sqlite-store
 
-A typed, dict-like store on top of SQLite, with no external dependencies. Each shelve is a table, so one file can hold many.
+![Tests](https://github.com/kfkelvinng/sqlite-store/actions/workflows/tests.yml/badge.svg)
+
+**A Python dict that lives in a SQLite file.** Store any pickle-able object, pick up where you left off after a crash, and query JSON documents. One file, no dependencies.
+
+```python
+from sqlite_shelve import Connection
+
+with Connection("results.db") as conn:
+    results = conn.shelve()
+    for name in names:
+        if name not in results:                # finished before a crash? skip it
+            results[name] = process(name)      # any pickle-able value
+            conn.flush()                       # saved to disk now
+```
+
+- **A drop-in dict:** `[]`, `in`, `len`, `get`, `update`, iteration, and `SqliteShelve[T]` type hints.
+- **Anything pickle can store:** NumPy arrays, dataclasses, datetimes, sets and bytes, gzip-compressed.
+- **Crash-safe and resumable:** every `flush()` is on disk, so a rerun skips finished work.
+- **Many shelves in one file:** several processes can share it, and `acquire()` lets exactly one of them claim a key.
+- **JSON documents:** look values up by field with `find()`, with indexes when SQLite supports JSON.
 
 ## Install
-
-Drop `sqlite_shelve.py` into your project (or add this repo as a git submodule), or install with pip:
 
 ```
 pip install git+https://github.com/kfkelvinng/sqlite-store
 ```
 
-## Usage
+Or drop `sqlite_shelve.py` into your project, or add this repo as a git submodule.
 
-### Resumable processing: save results as you go
+## Examples
 
-Replace pickling one big dict at the end with a shelve you fill one item at a time. Here each image's filename maps to a greyscale label mask for segmentation, a NumPy array. NumPy is only needed by this example, not by sqlite-store; `segment()` stands for your model.
+### Resume after a crash
 
-**Before:** every result stays in memory until the final `pickle.dump()`. A crash partway through loses all of them, and the rerun starts again from the first image.
+Segmentation labels: each image's filename maps to a greyscale label mask (a NumPy array, produced by your `segment()` model).
+
+**Before:** nothing is saved until the final `pickle.dump()`, so a crash loses everything and the rerun starts over.
 
 ```python
 import pickle
@@ -29,7 +48,7 @@ with open("labels.pkl", "wb") as f:
     pickle.dump(labels, f)  # nothing is saved until this line
 ```
 
-**After:** each result is saved as soon as it's computed. If the run crashes, rerun the same loop: finished images are skipped, and it picks up where it left off.
+**After:** each mask is saved as soon as it's computed, so a rerun picks up where it left off.
 
 ```python
 from pathlib import Path
@@ -52,13 +71,11 @@ with Connection("labels.db") as conn:
     print(mask.dtype, mask.shape, np.unique(mask))  # e.g. uint8 (4, 6) [0 1 2]
 ```
 
-`flush()` after every item is what makes the work survive a hard crash (a killed process or a power cut), not just a Python exception. For very fast loops, flushing every 100 items instead is quicker and loses at most 100 on a crash.
+`flush()` per item is what survives a hard crash, like a killed process or a power cut. In very fast loops, flush every 100 items instead.
 
-### Shelve: store any pickle-able object
+### Store any Python object
 
-A shelve works like Python's `shelve`: a dict whose values can be anything `pickle` handles (dataclasses, datetimes, sets, bytes) and are saved gzip-compressed. Writes are saved on `flush()`, `close()` or leaving a `with` block, and `acquire()` saves at once.
-
-This example stores web pages fetched with a [Selenium](https://www.selenium.dev/) driver: page HTML, a PNG screenshot, the set of links and a timestamp, all in one object. Selenium isn't needed by sqlite-store; `driver` is whatever WebDriver you already use.
+Web pages fetched with a [Selenium](https://www.selenium.dev/) driver: the HTML, a PNG screenshot, the set of links and a timestamp, stored as one dataclass. You don't need Selenium to use sqlite-store; `driver` is whatever WebDriver you already have.
 
 ```python
 from dataclasses import dataclass
@@ -112,11 +129,11 @@ with Connection("crawl.db", mode="r") as conn:
         print(url, page.title, len(page.screenshot), "bytes of PNG")
 ```
 
-As with `pickle`, a stored class such as `Page` must be importable wherever you read it back.
+As with `pickle`, a stored class like `Page` must be importable wherever you read it back.
 
-### JSON documents: query by field
+### Query JSON documents
 
-Document shelves store values as JSON text, so you can find documents by field. They work on every SQLite, using its JSON functions and indexes when available:
+Document shelves store values as JSON text, so you can find them by field. They use SQLite's JSON functions and indexes when available, and filter in Python when not.
 
 ```python
 from sqlite_shelve import Connection, JsonUnavailableError
@@ -136,9 +153,12 @@ with Connection("store.db") as conn:
         print(e)  # no JSON in this SQLite: find() still works, without an index
 ```
 
-See [json.md](json.md) for every supported operation, indexes and how it works without JSON support.
+More in [json.md](json.md): every supported operation, indexes, and how it works without JSON support.
 
 ## Comparison
+
+<details>
+<summary>How sqlite-store compares with Yelp's sqlite3dbm, Python's <code>dbm.sqlite3</code>, sqlitedict and diskcache</summary>
 
 | Feature | sqlite-store | Yelp | stdlib `dbm.sqlite3` | sqlitedict | diskcache |
 |---|---|---|---|---|---|
@@ -161,5 +181,7 @@ See [json.md](json.md) for every supported operation, indexes and how it works w
 | Query by value (document store) | ✅ `documents().find()`, in SQL or with a Python fallback ([json.md](json.md)) | ❌ | ❌ | ❌ | Tags only |
 | Tests | 82 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
 | Package installs code | ✅ | ✅ | Built in | ✅ | ✅ |
+
+</details>
 
 [Read more in COMPARISON.md](COMPARISON.md): what each library is, a detailed side-by-side with Yelp's sqlite3dbm, fixed problems, known gaps and the roadmap.
