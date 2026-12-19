@@ -12,32 +12,89 @@ pip install git+https://github.com/kfkelvinng/sqlite-store
 
 ## Usage
 
+### Shelve: store any pickle-able object
+
+A shelve works like Python's `shelve`: a dict whose values can be anything `pickle` handles (dataclasses, datetimes, sets, bytes) and are saved gzip-compressed. Writes are saved on `flush()`, `close()` or leaving a `with` block, and `acquire()` saves at once.
+
+This example stores web pages fetched with a [Selenium](https://www.selenium.dev/) driver: page HTML, a PNG screenshot, the set of links and a timestamp, all in one object. Selenium isn't needed by sqlite-store; `driver` is whatever WebDriver you already use.
+
 ```python
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
 from sqlite_shelve import Connection, SqliteShelve
 
-# Writes are saved on flush(), close() or leaving the with block
-with Connection("store.db") as conn:
-    users: SqliteShelve[dict] = conn.shelve("users")  # one table per shelve
-    users["alice"] = {"age": 30, "tags": ["admin"]}
-    users.update(bob={"age": 25})
 
-    print(users["alice"]["age"])          # 30
-    print(users.get("carol", "missing"))  # missing
-    print(sorted(users))                  # ['alice', 'bob']
+@dataclass
+class Page:
+    url: str
+    title: str
+    html: str
+    screenshot: bytes
+    links: set
+    fetched_at: datetime
 
-    # acquire() inserts only if the key is absent and saves at once,
-    # so exactly one process wins
-    jobs = conn.shelve("jobs")
-    if jobs.acquire("nightly-report", "worker-1"):
-        print("worker-1 runs the report")
 
-# Several processes can share the file; wait up to 30 s for another writer
-with Connection("store.db", timeout=30) as conn:
-    conn.shelve("users")["carol"] = {"age": 41}
+def crawl(driver, url: str) -> Page:
+    """driver: a Selenium WebDriver you've already created, e.g. webdriver.Chrome()."""
+    driver.get(url)
+    return Page(
+        url=driver.current_url,
+        title=driver.title,
+        html=driver.page_source,
+        screenshot=driver.get_screenshot_as_png(),
+        links={a.get_attribute("href") for a in driver.find_elements("tag name", "a")},
+        fetched_at=datetime.now(timezone.utc),
+    )
 
-with Connection("store.db", mode="r") as conn:
-    print(len(conn.shelve("users", mode="r")))  # 3
+
+# Several crawler processes can share one file; wait up to 30 s for another writer
+with Connection("crawl.db", timeout=30) as conn:
+    pages: SqliteShelve[Page] = conn.shelve("pages")  # one table per shelve
+    claims = conn.shelve("claims")
+
+    url = "https://example.com/"
+    # acquire() stores only if absent and saves at once: one process claims each URL
+    if url not in pages and claims.acquire(url, "worker-1"):
+        pages[url] = crawl(driver, url)
+        conn.flush()  # save now, without closing
+
+    page = pages[url]  # the same Page object back, set and datetime included
+    print(page.title, type(page.links).__name__, page.fetched_at.tzinfo)  # Example Domain set UTC
+    print(pages.get("https://missing.example/", "not crawled"))           # not crawled
+    print(sorted(pages))                                                  # ['https://example.com/']
+
+# Read-only, e.g. from a separate analysis job
+with Connection("crawl.db", mode="r") as conn:
+    for url, page in conn.shelve("pages", mode="r").items():
+        print(url, page.title, len(page.screenshot), "bytes of PNG")
 ```
+
+As with `pickle`, a stored class such as `Page` must be importable wherever you read it back.
+
+### JSON documents: query by field
+
+Document shelves store values as JSON text, so you can find documents by field. They work on every SQLite, using its JSON functions and indexes when available:
+
+```python
+from sqlite_shelve import Connection, JsonUnavailableError
+
+with Connection("store.db") as conn:
+    people = conn.documents("people")  # values stored as JSON text
+    people["alice"] = {"age": 30, "address": {"city": "HK"}}
+    people["bob"] = {"age": 25, "address": {"city": "LDN"}}
+
+    print([name for name, doc in people.find(age=30)])                 # ['alice']
+    print(dict(people.find({"address.city": "LDN"})))                  # {'bob': {'age': 25, 'address': {'city': 'LDN'}}}
+
+    print(conn.sql_json)  # True: this SQLite has JSON functions, so find() runs in SQL
+    try:
+        people.create_index("address.city")  # find() on this field now uses an index
+    except JsonUnavailableError as e:
+        print(e)  # no JSON in this SQLite: find() still works, without an index
+```
+
+See [json.md](json.md) for every supported operation, indexes and how it works without JSON support.
 
 ## Comparison
 
@@ -59,8 +116,8 @@ with Connection("store.db", mode="r") as conn:
 | Memoize decorator, queues, ordered index | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
 | Fast bulk `update` / `clear` | ❌ (one row at a time) | ✅ | ✅ | ✅ | ✅ |
-| Query by value (document store) | ❌ (README describes it, code doesn't) | ❌ | ❌ | ❌ | Tags only |
-| Tests | 17 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
+| Query by value (document store) | ✅ `documents().find()`, in SQL or with a Python fallback ([json.md](json.md)) | ❌ | ❌ | ❌ | Tags only |
+| Tests | 82 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
 | Package installs code | ✅ | ✅ | Built in | ✅ | ✅ |
 
 [Read more in COMPARISON.md](COMPARISON.md): what each library is, a detailed side-by-side with Yelp's sqlite3dbm, fixed problems, known gaps and the roadmap.

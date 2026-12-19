@@ -1,4 +1,4 @@
 try:
-    from .sqlite_shelve import Connection, SqliteShelve
+    from .sqlite_shelve import Connection, SqliteShelve, JsonShelve, JsonUnavailableError
 except ImportError:  # imported as a plain module, e.g. by pytest
-    from sqlite_shelve import Connection, SqliteShelve
+    from sqlite_shelve import Connection, SqliteShelve, JsonShelve, JsonUnavailableError
