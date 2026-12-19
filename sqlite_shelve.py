@@ -1,3 +1,5 @@
+__version__ = "0.2.0"
+
 import pickle
 import bz2
 import gzip

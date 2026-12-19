@@ -1,13 +1,48 @@
+import re
+from pathlib import Path
+
 from setuptools import setup
+
+HERE = Path(__file__).parent
+REPO = "https://github.com/kfkelvinng/sqlite-store"
+VERSION = re.search(r'^__version__ = "([^"]+)"',
+                    (HERE / "sqlite_shelve.py").read_text(encoding="utf-8"), re.M).group(1)
+
+
+def long_description() -> str:
+    """The README, with links made absolute: PyPI can't follow links relative to the repo."""
+    text = (HERE / "README.md").read_text(encoding="utf-8")
+    raw = "https://raw.githubusercontent.com/kfkelvinng/sqlite-store/main/"
+    text = re.sub(r"(!\[[^\]]*\]\()(?!https?://)([^)\s]+)\)", lambda m: f"{m[1]}{raw}{m[2]})", text)
+    text = re.sub(r"(?<!!)(\[[^\]]*\]\()(?!https?://|#|mailto:)([^)\s]+)\)",
+                  lambda m: f"{m[1]}{REPO}/blob/main/{m[2]})", text)
+    return text
+
 
 setup(
     name="sqlite-store",
-    version="0.1.0",
-    description="Sqlite Store",
-    long_description=open("README.md", encoding="utf-8").read(),
+    version=VERSION,
+    description="A Python dict in a compressed SQLite file, plus JSON documents and "
+                "schema-less tables with NumPy-style queries",
+    long_description=long_description(),
     long_description_content_type="text/markdown",
-    url="https://github.com/kfkelvinng/sqlite-store",
+    url=REPO,
+    project_urls={
+        "Source": REPO,
+        "Issues": f"{REPO}/issues",
+        "Comparison": f"{REPO}/blob/main/COMPARISON.md",
+    },
     author="Kelvin Ng",
+    license="Apache-2.0",
     py_modules=["sqlite_shelve"],
-    python_requires=">=3.6",
+    python_requires=">=3.9",
+    keywords=["sqlite", "shelve", "dict", "cache", "pickle", "json", "document store"],
+    classifiers=[
+        "Development Status :: 4 - Beta",
+        "Intended Audience :: Developers",
+        "Operating System :: OS Independent",
+        "Programming Language :: Python :: 3",
+        "Programming Language :: Python :: 3 :: Only",
+        "Topic :: Database",
+    ],
 )
