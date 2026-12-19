@@ -10,7 +10,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 
 | Library | What it is | Status |
 |---|---|---|
-| **sqlite-store** | Typed dict-like shelves, several tables per file, values pickled and gzip-compressed | Active, ~150 lines |
+| **sqlite-store** | Typed dict-like shelves, several tables per file, values pickled and gzip-compressed, plus JSON document shelves | Active, ~320 lines |
 | **[Yelp/sqlite3dbm](https://github.com/Yelp/sqlite3dbm)** | A dbm-style key-value store with a `shelve` wrapper | Python 2 only, untouched since 2011 |
 | **Python's `shelve` + `dbm.sqlite3`** | Built into Python from 3.13, where new dbm files use SQLite by default | Maintained; not available before 3.13 |
 | **[sqlitedict](https://github.com/piskvorky/sqlitedict)** | The best-known "dict stored in SQLite" package | Mature, widely used |
@@ -36,8 +36,8 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 | Memoize decorator, queues, ordered index | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
 | Fast bulk `update` / `clear` | ❌ (one row at a time) | ✅ | ✅ | ✅ | ✅ |
-| Query by value (document store) | ❌ (the README title promises it, code doesn't) | ❌ | ❌ | ❌ | Tags only |
-| Tests | 17 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
+| Query by value (document store) | ✅ `documents().find()`, in SQL or with a Python fallback ([json.md](json.md)) | ❌ | ❌ | ❌ | Tags only |
+| Tests | 77 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
 | Package installs code | ✅ | ✅ | Built in | ✅ | ✅ |
 
 ## Side by side with Yelp's sqlite3dbm
@@ -48,7 +48,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 |---|---|---|
 | Python | 3.6+ (tested on 3.10 and 3.13) | 2.5–2.7 only (does not import on Python 3) |
 | Last updated | 2026 | 2011 |
-| Size | ~150 lines, one file | ~610 lines (`dbm.py` + `sshelve.py`) |
+| Size | ~320 lines, one file | ~610 lines (`dbm.py` + `sshelve.py`) |
 | Design | `Connection` → `SqliteShelve[V]`, a typed `MutableMapping` | `SqliteMap` (dbm interface) wrapped by a `shelve.Shelf` subclass |
 | Tables per file | Many: one shelve per table | One fixed `kv_table` |
 | Values | pickle + gzip, stored as BLOB (bz2 also readable) | Strings in `dbm`, pickled by `sshelve`, stored as TEXT |
@@ -57,7 +57,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 | Dict API | Full `MutableMapping`: `[]`, `del`, `in`, `len`, iteration, `get`, `pop`, `popitem`, `setdefault`, `update`, `clear`, `keys` / `values` / `items` | The same, plus `has_key` |
 | Extras | `acquire()`: atomic insert-if-absent, usable as a simple lock | `get_many()` / `select()`: batched key lookups |
 | Threads | One connection can be shared across threads (`check_same_thread=False`) | Documented as not thread-safe |
-| Tests / docs | 17 tests, CI on Linux and Windows; this README | 49 tests, Sphinx docs |
+| Tests / docs | 77 tests, CI on Linux and Windows; README and docs | 49 tests, Sphinx docs |
 
 ## Fixed problems
 
@@ -92,7 +92,7 @@ diskcache handles this with WAL mode, very short transactions and retries.
 2. **Table names go into SQL unescaped.** A table name taken from user input can break the query or inject SQL.
 3. **Missing open modes.** There's no `n` (start fresh) or `c` (create only if missing). Read-only mode depends on `sqlite_schema`, which needs SQLite 3.33 or later.
 4. **Slow bulk operations.** `clear()` and `update()` run one SQL statement per row. A single `DELETE` and batched inserts would be much faster.
-5. **The "Document Store" half of the README title isn't built.** Querying inside stored values would need SQLite's JSON1 functions, but values are stored as pickled, compressed blobs that SQLite can't look inside.
+5. **Document queries are equality-only.** `documents().find()` matches fields by equality; there are no range queries (`age > 30`), `OR`, or array matching yet. See [json.md](json.md).
 6. **Cache features.** Expiry, size limits and eviction are only worth adding for use as a cache; otherwise diskcache already covers that.
 
 ## Roadmap
@@ -103,4 +103,4 @@ The minimum to make sqlite-store dependable:
 2. ~~Turn on WAL mode, with a configurable wait and a rollback on failed writes.~~ Done.
 3. ~~Add a test suite.~~ Done.
 
-After that, a JSON serializer option and a real document-query mode using JSON1 would set it apart from the alternatives.
+After that, a JSON serializer option would set it apart from the alternatives. Document shelves with JSON queries are now in place ([json.md](json.md)).

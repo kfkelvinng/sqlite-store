@@ -1,0 +1,206 @@
+import math
+import sqlite3
+
+import pytest
+
+import sqlite_shelve as ss
+
+HAS_JSON = ss.Connection().sqlite_has_json()
+needs_json = pytest.mark.skipif(not HAS_JSON, reason="this SQLite has no JSON functions")
+
+DOCS = {
+    "alice": {"age": 30, "city": "HK", "admin": True, "address": {"city": "Kowloon"}, "tags": ["a"]},
+    "bob": {"age": 25, "city": "LDN", "admin": False, "address": {"city": "Camden"}, "tags": []},
+    "carol": {"age": 30.0, "city": "NYC", "admin": None, "address": None},
+    "dave": {"age": "30", "city": ["HK"], "nickname": None},
+    "erin": {"age": 1, "city": '["HK"]', "address": {"city": {"name": "HK"}}},
+    "frank": {"age": True},
+    "list-doc": [1, 2, 3],
+    "string-doc": "just a string",
+    "null-doc": None,
+}
+
+QUERIES = [
+    {},
+    {"age": 30},
+    {"age": "30"},
+    {"age": 1},
+    {"age": True},
+    {"admin": True},
+    {"admin": False},
+    {"admin": None},
+    {"nickname": None},
+    {"address": None},
+    {"city": "HK"},
+    {"city": '["HK"]'},
+    {"address.city": "Kowloon"},
+    {"address.city.name": "HK"},
+    {"age": 30, "city": "HK"},
+    {"age": 30, "city": "NYC"},
+    {"missing": 1},
+    {"missing": None},
+]
+
+
+@pytest.fixture(params=[pytest.param(True, marks=needs_json), False], ids=["sql", "python"])
+def docs(request):
+    with ss.Connection(sql_json=request.param) as conn:
+        shelf = conn.documents()
+        shelf.update(DOCS)
+        yield shelf
+
+
+# --- storage -----------------------------------------------------------------
+
+def test_values_round_trip_as_json_text(docs):
+    assert docs["alice"] == DOCS["alice"]
+    assert docs["list-doc"] == [1, 2, 3]
+    assert docs["null-doc"] is None
+    raw, = docs._conn.execute("SELECT DATA FROM DOCUMENTS WHERE NAME='bob'").fetchone()
+    assert isinstance(raw, str) and raw.startswith('{"age":25')
+
+
+def test_default_table_and_dict_api(docs):
+    assert docs.table_name == "DOCUMENTS"
+    assert len(docs) == len(DOCS)
+    assert docs.get("nobody") is None
+    with pytest.raises(KeyError):
+        docs["nobody"]
+    assert docs.acquire("zoe", {"age": 9}) is True
+    assert docs.acquire("zoe", {"age": 10}) is False
+
+
+@pytest.mark.parametrize("bad", [{1, 2}, object(), math.nan, math.inf])
+def test_non_json_values_are_rejected(docs, bad):
+    with pytest.raises((TypeError, ValueError)):
+        docs["bad"] = bad
+    assert "bad" not in docs
+
+
+def test_documents_and_pickled_shelves_share_a_file():
+    with ss.Connection() as conn:
+        conn.shelve("objects")["k"] = {1, 2}
+        conn.documents("people")["k"] = {"age": 3}
+        assert conn.shelve("objects")["k"] == {1, 2}
+        assert next(conn.documents("people").find(age=3)) == ("k", {"age": 3})
+
+
+# --- find --------------------------------------------------------------------
+
+@pytest.mark.parametrize("query", QUERIES, ids=lambda q: str(q))
+def test_find_matches_the_python_definition(docs, query):
+    def expected():
+        missing = object()
+        names = []
+        for name, doc in DOCS.items():
+            ok = True
+            for field, value in query.items():
+                found = doc
+                for part in field.split("."):
+                    found = found.get(part, missing) if isinstance(found, dict) else missing
+                if value is None:
+                    ok &= found is None
+                else:
+                    ok &= (found is not missing and found is not None and not isinstance(found, (dict, list))
+                           and isinstance(found, str) == isinstance(value, str) and found == value)
+            if ok:
+                names.append(name)
+        return sorted(names)
+
+    assert sorted(name for name, _ in docs.find(query)) == expected()
+
+
+def test_sql_and_python_find_agree():
+    if not HAS_JSON:
+        pytest.skip("this SQLite has no JSON functions")
+    with ss.Connection(sql_json=True) as a, ss.Connection(sql_json=False) as b:
+        sa, sb = a.documents(), b.documents()
+        sa.update(DOCS)
+        sb.update(DOCS)
+        for query in QUERIES:
+            assert sorted(sa.find(query)) == sorted(sb.find(query)), query
+
+
+def test_find_spot_checks(docs):
+    assert sorted(n for n, _ in docs.find(age=30)) == ["alice", "carol"]  # 30 == 30.0, not "30"
+    assert sorted(n for n, _ in docs.find(age=1)) == ["erin", "frank"]  # JSON true is 1, as in Python
+    assert [n for n, _ in docs.find(city="HK")] == ["alice"]
+    assert [n for n, _ in docs.find({"address.city": "Kowloon"})] == ["alice"]
+    assert sorted(n for n, _ in docs.find(admin=None)) == ["carol"]
+    assert dict(docs.find(city="LDN")) == {"bob": DOCS["bob"]}
+
+
+def test_find_rejects_bad_criteria(docs):
+    with pytest.raises(TypeError):
+        list(docs.find(tags=["a"]))
+    for bad in ["a'b", 'a"b', "a..b", ""]:
+        with pytest.raises(ValueError):
+            list(docs.find({bad: 1}))
+
+
+# --- indexes -----------------------------------------------------------------
+
+@needs_json
+def test_create_index_is_used_by_find():
+    with ss.Connection(sql_json=True) as conn:
+        docs = conn.documents()
+        docs.update(DOCS)
+        name = docs.create_index("address.city")
+        assert name == "DOCUMENTS__address_city"
+        assert docs.create_index("address.city") == name  # idempotent
+        sql = "SELECT NAME FROM DOCUMENTS WHERE json_extract(DATA, '$.\"address\".\"city\"') = ?"
+        plan = " ".join(str(row) for row in conn._conn.execute("EXPLAIN QUERY PLAN " + sql, ["Kowloon"]))
+        assert name in plan
+        assert [n for n, _ in docs.find({"address.city": "Kowloon"})] == ["alice"]
+
+
+def test_create_index_without_sql_json_raises_clear_error():
+    with ss.Connection(sql_json=False) as conn:
+        docs = conn.documents()
+        docs["a"] = {"age": 1}
+        with pytest.raises(ss.JsonUnavailableError, match="find\\(\\) still works"):
+            docs.create_index("age")
+        assert [n for n, _ in docs.find(age=1)] == ["a"]
+        indexes = conn._conn.execute("SELECT name FROM sqlite_schema WHERE type='index' AND tbl_name='DOCUMENTS'")
+        assert [r[0] for r in indexes if not r[0].startswith("sqlite_autoindex")] == []
+
+
+@needs_json
+def test_index_works_for_other_connections(tmp_path):
+    path = str(tmp_path / "docs.db")
+    with ss.Connection(path) as conn:
+        conn.documents().create_index("age")
+    with ss.Connection(path) as other:  # a plain connection, nothing registered
+        other.documents()["x"] = {"age": 5}
+    with ss.Connection(path) as conn:
+        assert [n for n, _ in conn.documents().find(age=5)] == ["x"]
+
+
+# --- JSON detection ----------------------------------------------------------
+
+def test_sql_json_detection():
+    assert ss.Connection().sql_json is HAS_JSON
+    assert ss.Connection(sql_json=False).sql_json is False
+
+
+def test_sql_json_true_without_json_raises(monkeypatch):
+    monkeypatch.setattr(ss.Connection, "sqlite_has_json", lambda self: False)
+    with pytest.raises(ss.JsonUnavailableError, match="sql_json=True"):
+        ss.Connection(sql_json=True)
+    assert ss.Connection().sql_json is False  # auto-detect falls back to Python
+
+
+def test_sqlite_has_json_handles_missing_functions():
+    conn = ss.Connection()
+    real = conn._conn
+
+    class NoJson:  # stands in for an SQLite built without JSON
+        def execute(self, sql, *args):
+            if "json_" in sql:
+                raise sqlite3.OperationalError("no such function: json_extract")
+            return real.execute(sql, *args)
+
+    conn._conn = NoJson()
+    assert conn.sqlite_has_json() is False
+    conn._conn = real
+    conn.close()

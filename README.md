@@ -39,6 +39,19 @@ with Connection("store.db", mode="r") as conn:
     print(len(conn.shelve("users", mode="r")))  # 3
 ```
 
+## Documents
+
+Document shelves store values as JSON text, so you can find documents by field. They work on every SQLite, using its JSON functions and indexes when available:
+
+```python
+with Connection("store.db") as conn:
+    people = conn.documents("people")
+    people["alice"] = {"age": 30, "address": {"city": "HK"}}
+    print(dict(people.find({"address.city": "HK"})))  # {'alice': {'age': 30, 'address': {'city': 'HK'}}}
+```
+
+See [json.md](json.md) for queries, indexes and how it works without JSON support.
+
 ## Comparison
 
 | Feature | sqlite-store | Yelp | stdlib `dbm.sqlite3` | sqlitedict | diskcache |
@@ -59,8 +72,8 @@ with Connection("store.db", mode="r") as conn:
 | Memoize decorator, queues, ordered index | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
 | Fast bulk `update` / `clear` | ❌ (one row at a time) | ✅ | ✅ | ✅ | ✅ |
-| Query by value (document store) | ❌ (README describes it, code doesn't) | ❌ | ❌ | ❌ | Tags only |
-| Tests | 17 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
+| Query by value (document store) | ✅ `documents().find()`, in SQL or with a Python fallback ([json.md](json.md)) | ❌ | ❌ | ❌ | Tags only |
+| Tests | 77 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
 | Package installs code | ✅ | ✅ | Built in | ✅ | ✅ |
 
 [Read more in COMPARISON.md](COMPARISON.md): what each library is, a detailed side-by-side with Yelp's sqlite3dbm, fixed problems, known gaps and the roadmap.
