@@ -9,7 +9,7 @@
 - **Crash-safe and resumable:** every `flush()` is on disk, so a rerun skips finished work.
 - **Many shelves in one file:** several processes can share it, and `acquire()` lets exactly one of them claim a key.
 - **JSON documents:** look values up by field with `find()`, with indexes when SQLite supports JSON.
-- **Tables without a schema:** rows of columns queried NumPy-style, like `t[(t.x > t.y) & (t.x > 3)]`, run as SQL.
+- **Tables without a schema:** rows of columns queried NumPy-style, like `t[(t.x > t.y) & (t.x > 3)]`, run as SQL; `explain()` shows the SQL and whether an index is used.
 
 ## Install
 
@@ -81,11 +81,43 @@ with Connection("store.db") as conn:
 
     t[t.x > 4] = {"checked": True}  # update the matching rows, adding a "checked" column
     del t[t.y > 8]                  # delete the matching rows
-    t.create_index("x")             # queries on x no longer scan every row
+    t.create_index("x")             # queries on x can use the index; explain() shows if they do
     print(t.columns, len(t))        # ['x', 'y', 'label', 'checked'] 2
 ```
 
 Wrap each comparison in parentheses and combine them with `&`, `|` and `~`, as in NumPy and pandas. More in [table.md](doc/table.md): every operation, how missing values behave, and indexes.
+
+### See the SQL behind a query
+
+`explain()` shows the SQL a query runs and whether SQLite uses an index, without running it. `conn.trace()` records every statement a block of code runs, and logs them with Python's `logging`.
+
+```python
+import logging
+from sqlite_shelve import Connection
+
+with Connection() as conn:  # in memory, so each run starts empty
+    t = conn.table("points")
+    t.extend([{"x": i % 10, "y": i % 7} for i in range(1000)])
+    sel = t[(t.x > t.y) & (t.x == 4)]
+
+    print(sel.explain())  # the SQL and SQLite's plan, without running the query
+    # SELECT "id", "x", "y" FROM "points" WHERE (("x" > "y") AND ("x" = 4)) ORDER BY "id"
+    #   SCAN points
+    t.create_index("x")
+    print(sel.explain().plan)  # ['SEARCH points USING INDEX points__x (x=?)']
+
+    with conn.trace() as statements:  # record every statement the block runs
+        rows = list(sel)
+        t[t.x == 9] = {"flag": True}
+    print(statements.sql[-1])  # UPDATE "points" SET "flag" = 1 WHERE ("x" = 9)
+
+    logging.basicConfig(level=logging.DEBUG)  # trace() also logs each statement here
+    with conn.trace(explain=True) as statements:  # and adds each query's plan when it ends
+        del t[t.y == 0]
+    print(statements[-1].plan)  # ['SCAN points']
+```
+
+More in [table.md](doc/table.md#seeing-the-sql-that-runs).
 
 
 ### Query JSON documents
@@ -136,7 +168,7 @@ How sqlite-store compares with Yelp's sqlite3dbm, Python's `dbm.sqlite3`, sqlite
 | Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
 | Fast bulk `update` / `clear` | ❌ (one row at a time) | ✅ | ✅ | ✅ | ✅ |
 | Query by value | ✅ `table()`: comparisons, `&` `\|` `~`, arithmetic, ranges ([table.md](doc/table.md)); `documents().find()`: equality on JSON fields ([json.md](doc/json.md)) | ❌ | ❌ | ❌ | Tags only |
-| Tests | 137 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
+| Tests | 162 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
 | Package installs code | ✅ | ✅ | Built in | ✅ | ✅ |
 
 [Read more in COMPARISON.md](COMPARISON.md): what each library is, a detailed side-by-side with Yelp's sqlite3dbm, fixed problems, known gaps and the roadmap.

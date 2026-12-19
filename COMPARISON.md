@@ -10,7 +10,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 
 | Library | What it is | Status |
 |---|---|---|
-| **sqlite-store** | Typed dict-like shelves, several tables per file, values pickled and gzip-compressed, plus JSON document shelves | Active, ~620 lines |
+| **sqlite-store** | Typed dict-like shelves, several tables per file, values pickled and gzip-compressed, plus JSON document shelves | Active, ~770 lines |
 | **[Yelp/sqlite3dbm](https://github.com/Yelp/sqlite3dbm)** | A dbm-style key-value store with a `shelve` wrapper | Python 2 only, untouched since 2011 |
 | **Python's `shelve` + `dbm.sqlite3`** | Built into Python from 3.13, where new dbm files use SQLite by default | Maintained; not available before 3.13 |
 | **[sqlitedict](https://github.com/piskvorky/sqlitedict)** | The best-known "dict stored in SQLite" package | Mature, widely used |
@@ -37,7 +37,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 | Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
 | Fast bulk `update` / `clear` | ❌ (one row at a time) | ✅ | ✅ | ✅ | ✅ |
 | Query by value | ✅ `table()`: comparisons, `&` `\|` `~`, arithmetic, ranges ([table.md](doc/table.md)); `documents().find()`: equality on JSON fields ([json.md](doc/json.md)) | ❌ | ❌ | ❌ | Tags only |
-| Tests | 137 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
+| Tests | 162 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
 | Package installs code | ✅ | ✅ | Built in | ✅ | ✅ |
 
 ## Side by side with Yelp's sqlite3dbm
@@ -48,7 +48,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 |---|---|---|
 | Python | 3.6+ (tested on 3.10 and 3.13) | 2.5–2.7 only (does not import on Python 3) |
 | Last updated | 2026 | 2011 |
-| Size | ~620 lines, one file | ~610 lines (`dbm.py` + `sshelve.py`) |
+| Size | ~770 lines, one file | ~610 lines (`dbm.py` + `sshelve.py`) |
 | Design | `Connection` → `SqliteShelve[V]`, a typed `MutableMapping` | `SqliteMap` (dbm interface) wrapped by a `shelve.Shelf` subclass |
 | Tables per file | Many: one shelve per table | One fixed `kv_table` |
 | Values | pickle + gzip, stored as BLOB (bz2 also readable) | Strings in `dbm`, pickled by `sshelve`, stored as TEXT |
@@ -57,7 +57,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 | Dict API | Full `MutableMapping`: `[]`, `del`, `in`, `len`, iteration, `get`, `pop`, `popitem`, `setdefault`, `update`, `clear`, `keys` / `values` / `items` | The same, plus `has_key` |
 | Extras | `acquire()`: atomic insert-if-absent, usable as a simple lock | `get_many()` / `select()`: batched key lookups |
 | Threads | One connection can be shared across threads (`check_same_thread=False`) | Documented as not thread-safe |
-| Tests / docs | 137 tests, CI on Linux and Windows; README and docs | 49 tests, Sphinx docs |
+| Tests / docs | 162 tests, CI on Linux and Windows; README and docs | 49 tests, Sphinx docs |
 
 ## Fixed problems
 
