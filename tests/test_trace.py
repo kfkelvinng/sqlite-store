@@ -193,3 +193,14 @@ def test_nothing_is_logged_by_default(conn, t, caplog):
     with caplog.at_level(logging.DEBUG, logger="sqlite_shelve"):
         len(t)
     assert not [r for r in caplog.records if r.name == "sqlite_shelve"]
+
+
+def test_aggregates_run_one_query_that_can_use_an_index(conn, t):
+    t.create_index("x")
+    with conn.trace(explain=True) as statements:
+        assert t.max("x") == 9
+        assert t[t.x > 8].min("x") == 9
+    queries = [s for s in statements if s.sql.startswith("SELECT")]
+    assert [s.sql for s in queries] == ['SELECT MAX("x") FROM "points"',
+                                        'SELECT MIN("x") FROM "points" WHERE ("x" > 8)']
+    assert all(s.uses_index for s in queries)  # no ORDER BY, so even a one-sided range uses it

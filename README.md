@@ -78,6 +78,7 @@ with Connection("store.db") as conn:
     print(list(t[(t.x > t.y) & (t.x > 3)]))        # [{'id': 1, 'x': 5, 'y': 2, 'label': None}]
     print(len(t[t.label.isnull()]))                # 2
     print([row["x"] for row in t[t.x.between(2, 8)]])  # [5, 7]
+    print(t.max("x"), t[t.x > 3].mean("x"))         # 7 6.0, each one SQL query
 
     t[t.x > 4] = {"checked": True}  # update the matching rows, adding a "checked" column
     del t[t.y > 8]                  # delete the matching rows
@@ -168,7 +169,7 @@ How sqlite-store compares with Yelp's sqlite3dbm, Python's `dbm.sqlite3`, sqlite
 | Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
 | Fast bulk `update` / `clear` | ❌ (one row at a time) | ✅ | ✅ | ✅ | ✅ |
 | Query by value | ✅ `table()`: comparisons, `&` `\|` `~`, arithmetic, ranges ([table.md](doc/table.md)); `documents().find()`: equality on JSON fields ([json.md](doc/json.md)) | ❌ | ❌ | ❌ | Tags only |
-| Tests | 162 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
+| Tests | 170 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
 | Package installs code | ✅ | ✅ | Built in | ✅ | ✅ |
 
 [Read more in COMPARISON.md](COMPARISON.md): what each library is, a detailed side-by-side with Yelp's sqlite3dbm, fixed problems, known gaps and the roadmap.

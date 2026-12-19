@@ -688,6 +688,22 @@ class Table:
     def __len__(self):
         return len(Selection(self, None))
 
+    def max(self, column):
+        """The largest value of a column, or of an expression such as t.x + t.y. See Selection.max."""
+        return Selection(self, None).max(column)
+
+    def min(self, column):
+        """The smallest value of a column or expression. See Selection.min."""
+        return Selection(self, None).min(column)
+
+    def sum(self, column):
+        """The total of a column or expression. See Selection.sum."""
+        return Selection(self, None).sum(column)
+
+    def mean(self, column):
+        """The average of a column or expression. See Selection.mean."""
+        return Selection(self, None).mean(column)
+
     def create_index(self, *columns: str) -> str:
         """Index one or more columns, so queries on them don't scan every row. Returns the index name."""
         self._add_columns(columns)
@@ -754,6 +770,39 @@ class Selection:
 
     def __repr__(self):
         return f"<Selection of {len(self)} rows from {self._table.table_name!r}>"
+
+    # aggregates: one SQL query each, which uses an index when SQLite can
+    def _aggregate(self, template: str, column):
+        t = self._table
+        if isinstance(column, str):
+            column = _Col(column)
+        if not isinstance(column, Expr):
+            raise TypeError(f"pass a column name or an expression such as t.x + t.y, not {column!r}")
+        existing = t._all_columns()
+        value_sql, value_params = column._compile(existing)
+        where, params = t._where(self._condition, existing)
+        sql = f"SELECT {template.format(value_sql)} FROM {t._sql_name}{where}"
+        return t._conn.execute(sql, value_params + params).fetchone()[0]
+
+    def max(self, column):
+        """The largest value of a column (a name, or an expression such as t.x + t.y) in these rows.
+
+        Missing values are skipped; None if no row has a value. Runs SELECT MAX(...),
+        which reads one index entry when the column is indexed.
+        """
+        return self._aggregate("MAX({})", column)
+
+    def min(self, column):
+        """The smallest value of a column or expression in these rows; None if no row has a value."""
+        return self._aggregate("MIN({})", column)
+
+    def sum(self, column):
+        """The total of a column or expression in these rows, skipping missing values; 0 if none."""
+        return self._aggregate("COALESCE(SUM({}), 0)", column)
+
+    def mean(self, column):
+        """The average of a column or expression in these rows, skipping missing values; None if none."""
+        return self._aggregate("AVG({})", column)
 
     def update(self, values: Mapping) -> int:
         """Set columns on every matching row; returns how many rows changed."""
