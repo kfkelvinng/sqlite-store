@@ -22,6 +22,67 @@ with Connection("store.db") as conn:
         print(e)  # no JSON in this SQLite: find() still works, without an index
 ```
 
+## Supported operations
+
+`docs` below is a document shelve from `conn.documents()`. Every operation works the same whether queries run in SQL or in Python, except `create_index()`.
+
+### Opening
+
+| Operation | What it does |
+|---|---|
+| `Connection(path, sql_json=None)` | Open a store. `sql_json`: `None` auto-detects JSON support (default), `False` always filters in Python, `True` requires JSON and raises `JsonUnavailableError` if it's missing. Also takes `mode`, `timeout` and `wal`, as for pickled shelves. |
+| `conn.documents(name=None)` | Open, or create, a document shelve stored in table `name` (default `DOCUMENTS`). Pass `mode="r"` on a read-only connection; it asserts that the table exists. |
+| `conn.sql_json` | `True` if `find()` runs in SQL on this connection, `False` if it filters in Python. |
+| `conn.sqlite_has_json()` | `True` if this SQLite has JSON functions, whatever `sql_json` is set to. |
+
+### Reading and writing (dict API)
+
+| Operation | What it does |
+|---|---|
+| `docs[name] = doc` | Store a JSON-serializable value, replacing any existing one. Sets, other objects, `NaN` and `Infinity` raise `TypeError` or `ValueError`. |
+| `docs[name]` | Return the stored value; `KeyError` if it's absent. |
+| `docs.get(name, default=None)` | Return the value, or `default` if absent. |
+| `name in docs` | `True` if the name is stored. |
+| `len(docs)` | Number of documents. |
+| `del docs[name]` | Delete a document. Unlike a dict, deleting an absent name does nothing instead of raising `KeyError`. |
+| `docs.pop(name[, default])` | Remove and return a value; `KeyError` if absent and no default is given. |
+| `docs.popitem()` | Remove and return some `(name, doc)` pair; `KeyError` if empty. |
+| `docs.setdefault(name, doc)` | Return the existing value, or store and return `doc`. |
+| `docs.update(other, **more)` | Store every pair from a mapping, an iterable of pairs, or keyword arguments. |
+| `docs.clear()` | Delete every document (one row at a time, so it's slow on large shelves). |
+| `iter(docs)`, `docs.keys()` | Iterate over names. |
+| `docs.values()`, `docs.items()` | Iterate over documents, or `(name, doc)` pairs. These are one-pass iterators, not reusable views like a dict's. |
+| `docs == {...}` | Compare with any mapping by contents. |
+
+### Documents
+
+| Operation | What it does |
+|---|---|
+| `docs.find(field=value, ...)` | Yield `(name, doc)` for documents where every field equals its value. Values must be `str`, `int`, `float`, `bool` or `None`. |
+| `docs.find({"address.city": "HK"})` | Same, with dotted names for nested fields. Can be combined with keyword fields. |
+| `docs.find()` | No conditions: yield every document. |
+| `docs.create_index(field)` | Index a field, dotted names included, so `find()` on it skips the full scan. Returns the index name (`<table>__<field>`); calling it again is harmless. Needs SQL JSON: otherwise raises `JsonUnavailableError`. |
+
+### Saving and locking
+
+| Operation | What it does |
+|---|---|
+| `docs.acquire(name, doc)` | Store `doc` only if `name` is absent, and save at once. Returns `True` for the one caller that stored it, even across processes. |
+| `with docs: ...` | Save this connection's writes when the block ends. |
+| `conn.flush()` | Save this connection's writes now. |
+| `with Connection(...) as conn:` / `conn.close()` | Save and close. |
+
+### Errors
+
+| Error | When |
+|---|---|
+| `KeyError` | Reading, `pop()` or `popitem()` with no such document. |
+| `TypeError` / `ValueError` from storing | The value isn't valid JSON. |
+| `TypeError` from `find()` | A condition's value is a dict, list or other non-scalar. |
+| `ValueError` from `find()` / `create_index()` | A field name is empty, or contains `'`, `"`, `\` or an empty part like `a..b`. |
+| `JsonUnavailableError` | `create_index()` without SQL JSON, or `Connection(sql_json=True)` on an SQLite without JSON. The message says why and what to do. |
+| `sqlite3.OperationalError: database is locked` | Another connection held the write lock for longer than `timeout`. |
+
 ## How it works
 
 - **Storage.** `conn.documents(name)` returns a `JsonShelve`: the same dict API as `conn.shelve()`, but values are stored as JSON text (default table `DOCUMENTS`). Values must be JSON-serializable; sets, arbitrary objects, `NaN` and `Infinity` raise an error. Dict keys become strings and tuples become lists, as with `json.dumps`. Pickled shelves and document shelves can share one file.
