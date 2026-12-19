@@ -44,7 +44,7 @@ with Connection("store.db") as conn:
 | `docs.get(name, default=None)` | Return the value, or `default` if absent. |
 | `name in docs` | `True` if the name is stored. |
 | `len(docs)` | Number of documents. |
-| `del docs[name]` | Delete a document. Unlike a dict, deleting an absent name does nothing instead of raising `KeyError`. |
+| `del docs[name]` | Delete a document; `KeyError` if it's absent, as with a dict. |
 | `docs.pop(name[, default])` | Remove and return a value; `KeyError` if absent and no default is given. |
 | `docs.popitem()` | Remove and return some `(name, doc)` pair; `KeyError` if empty. |
 | `docs.setdefault(name, doc)` | Return the existing value, or store and return `doc`. |
@@ -76,7 +76,7 @@ with Connection("store.db") as conn:
 
 | Error | When |
 |---|---|
-| `KeyError` | Reading, `pop()` or `popitem()` with no such document. |
+| `KeyError` | Reading, `del`, `pop()` or `popitem()` with no such document. |
 | `TypeError` / `ValueError` from storing | The value isn't valid JSON. |
 | `TypeError` from `find()` | A condition's value is a dict, list or other non-scalar. |
 | `ValueError` from `find()` / `create_index()` | A field name is empty, or contains `'`, `"`, `\` or an empty part like `a..b`. |

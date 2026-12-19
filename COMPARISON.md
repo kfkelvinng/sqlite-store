@@ -37,7 +37,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 | Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
 | Fast bulk `update` / `clear` | ❌ (one row at a time) | ✅ | ✅ | ✅ | ✅ |
 | Query by value (document store) | ✅ `documents().find()`, in SQL or with a Python fallback ([json.md](json.md)) | ❌ | ❌ | ❌ | Tags only |
-| Tests | 77 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
+| Tests | 82 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
 | Package installs code | ✅ | ✅ | Built in | ✅ | ✅ |
 
 ## Side by side with Yelp's sqlite3dbm
@@ -57,7 +57,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 | Dict API | Full `MutableMapping`: `[]`, `del`, `in`, `len`, iteration, `get`, `pop`, `popitem`, `setdefault`, `update`, `clear`, `keys` / `values` / `items` | The same, plus `has_key` |
 | Extras | `acquire()`: atomic insert-if-absent, usable as a simple lock | `get_many()` / `select()`: batched key lookups |
 | Threads | One connection can be shared across threads (`check_same_thread=False`) | Documented as not thread-safe |
-| Tests / docs | 77 tests, CI on Linux and Windows; README and docs | 49 tests, Sphinx docs |
+| Tests / docs | 82 tests, CI on Linux and Windows; README and docs | 49 tests, Sphinx docs |
 
 ## Fixed problems
 

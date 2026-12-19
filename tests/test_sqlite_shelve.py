@@ -193,3 +193,34 @@ def test_acquire_has_one_winner_across_processes(db):
     assert len(winners) == 1
     with ss.Connection(db) as conn:
         assert conn.shelve("locks")["job"] == winners[0]
+
+
+# --- deleting a missing key ---------------------------------------------------
+
+def test_del_missing_key_raises_key_error(shelf):
+    shelf["a"] = 1
+    with pytest.raises(KeyError):
+        del shelf["missing"]
+    del shelf["a"]
+    assert "a" not in shelf
+
+
+def test_del_missing_key_keeps_earlier_unflushed_writes(db):
+    with ss.Connection(db) as a, ss.Connection(db) as b:
+        sa = a.shelve("t")
+        sa["kept"] = 1  # not flushed yet
+        with pytest.raises(KeyError):
+            del sa["missing"]
+        a.flush()
+        assert b.shelve("t")["kept"] == 1
+
+
+def test_del_missing_key_does_not_hold_the_write_lock(db):
+    with ss.Connection(db, timeout=0.2) as a, ss.Connection(db, timeout=0.2) as b:
+        sa, sb = a.shelve("t"), b.shelve("t")
+        a.flush()
+        with pytest.raises(KeyError):
+            del sa["missing"]
+        assert not a._conn.in_transaction
+        sb["x"] = 1  # would raise "database is locked" if A still held the lock
+        b.flush()

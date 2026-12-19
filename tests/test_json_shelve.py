@@ -204,3 +204,10 @@ def test_sqlite_has_json_handles_missing_functions():
     assert conn.sqlite_has_json() is False
     conn._conn = real
     conn.close()
+
+
+def test_del_missing_document_raises_key_error(docs):
+    with pytest.raises(KeyError):
+        del docs["nobody"]
+    del docs["alice"]
+    assert "alice" not in docs

@@ -165,7 +165,13 @@ class SqliteShelve(MutableMapping[str, V]):
                            [key, self._encode(value)])
 
     def __delitem__(self, key: str):
-        self._conn_sh._write(f"DELETE from {self.table_name} where NAME=(?)", [key])
+        starting = not self._conn.in_transaction
+        if self._conn_sh._write(f"DELETE from {self.table_name} where NAME=(?)", [key]).rowcount == 0:
+            if starting and self._conn.in_transaction:
+                # Nothing was deleted: release the write lock this statement took
+                # rather than holding it, empty, until the next flush()
+                self._conn.rollback()
+            raise KeyError(key)
 
     def __contains__(self, item: str):
         c, = self._conn.execute(f"SELECT COUNT(*) FROM {self.table_name} WHERE NAME=?", [item]).fetchone()
