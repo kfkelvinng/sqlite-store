@@ -26,3 +26,10 @@ c.execute("PRAGMA compile_options;").fetchall()
  ('ENABLE_FTS5',),
  ('ENABLE_JSON1',),
 ```
+
+
+# Troubleshoot Some Python-built require
+```
+>>> con.enable_load_extension(True)
+>>> con.load_extension("./json1.so")
+```
