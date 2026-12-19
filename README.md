@@ -2,19 +2,7 @@
 
 ![Tests](https://github.com/kfkelvinng/sqlite-store/actions/workflows/tests.yml/badge.svg)
 
-**A Python dict that lives in a compressed SQLite file.** Store any pickle-able object, pick up where you left off after a crash, and query JSON documents. One file, no dependencies.
-
-```python
-from sqlite_shelve import Connection
-
-with Connection("results.db") as conn:
-    results = conn.shelve()
-    for name in names:
-        if name not in results:                # finished before a crash? skip it
-            results[name] = process(name)      # any pickle-able value
-            conn.flush()                       # saved to disk now
-```
-
+**A Python dict that lives in a compressed SQLite file.** Store any pickle-able object, pick up where you left off after a crash, and query JSON documents. One file, no dependencies. Comes with:
 - **A drop-in dict:** `[]`, `in`, `len`, `get`, `update`, iteration, and `SqliteShelve[T]` type hints.
 - **Compressed on disk:** every value is pickled, then gzip-compressed. In a test with segmentation masks and HTML pages, the file was 56x smaller than Python's `shelve`.
 - **Anything pickle can store:** NumPy arrays, dataclasses, datetimes, sets and bytes.
