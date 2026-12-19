@@ -18,9 +18,7 @@ pip install git+https://github.com/kfkelvinng/sqlite-store
 
 Or drop `sqlite_shelve.py` into your project, or add this repo as a git submodule.
 
-## Examples
-
-### Coming from Python's `shelve`
+## Coming from Python's `shelve`
 
 The [example from Python's `shelve` docs](https://docs.python.org/3/library/shelve.html#example), line for line. The API is the same; the difference is on disk.
 
@@ -61,7 +59,7 @@ with Connection("store.db") as conn:  # open: one SQLite file, no suffixes added
 
 The test data is synthetic; real data usually compresses less, and data that's already compressed (JPEG, PNG bytes) barely shrinks. Python's `shelve` also has a `writeback=True` mode; sqlite-store doesn't, so reassign a value after changing it, as above.
 
-### Cache preprocessing in a PyTorch `Dataset`
+## Cache preprocessing in a PyTorch `Dataset`
 
 Decoding and transforming images in `__getitem__` repeats the same work every epoch. Instead, save each preprocessed tensor in a shelve the first time. Later epochs read it from the cache, all DataLoader workers share one file, and if training crashes, the rerun only preprocesses what's missing. PyTorch is only needed by this example, not by sqlite-store.
 
@@ -139,7 +137,7 @@ if __name__ == "__main__":  # needed for DataLoader workers on Windows and macOS
 
 The cache is keyed by file name, so delete `preprocessed.db` after changing the transform. Apply random augmentations after reading from the cache, or every epoch gets the same one.
 
-### Query JSON documents
+## Query JSON documents
 
 Document shelves store values as JSON text, so you can find them by field. They use SQLite's JSON functions and indexes when available, and filter in Python when not.
 
