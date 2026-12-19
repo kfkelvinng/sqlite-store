@@ -1,22 +1,123 @@
-# A Shelve and Document Store backed by Sqlite3
+# sqlite-store
 
-A typed, dict-like store on top of SQLite, with no external dependencies. Each shelve is a table, so one file can hold many.
+![Tests](https://github.com/kfkelvinng/sqlite-store/actions/workflows/tests.yml/badge.svg)
+
+**A Python dict that lives in a compressed SQLite file.** Store any pickle-able object, pick up where you left off after a crash, and query JSON documents. One file, no dependencies.
+
+```python
+from sqlite_shelve import Connection
+
+with Connection("results.db") as conn:
+    results = conn.shelve()
+    for name in names:
+        if name not in results:                # finished before a crash? skip it
+            results[name] = process(name)      # any pickle-able value
+            conn.flush()                       # saved to disk now
+```
+
+- **A drop-in dict:** `[]`, `in`, `len`, `get`, `update`, iteration, and `SqliteShelve[T]` type hints.
+- **Compressed on disk:** every value is pickled, then gzip-compressed. In a test with segmentation masks and HTML pages, the file was 56x smaller than Python's `shelve`.
+- **Anything pickle can store:** NumPy arrays, dataclasses, datetimes, sets and bytes.
+- **Crash-safe and resumable:** every `flush()` is on disk, so a rerun skips finished work.
+- **Many shelves in one file:** several processes can share it, and `acquire()` lets exactly one of them claim a key.
+- **JSON documents:** look values up by field with `find()`, with indexes when SQLite supports JSON.
 
 ## Install
-
-Drop `sqlite_shelve.py` into your project (or add this repo as a git submodule), or install with pip:
 
 ```
 pip install git+https://github.com/kfkelvinng/sqlite-store
 ```
 
-## Usage
+Or drop `sqlite_shelve.py` into your project, or add this repo as a git submodule.
 
-### Shelve: store any pickle-able object
+## Examples
 
-A shelve works like Python's `shelve`: a dict whose values can be anything `pickle` handles (dataclasses, datetimes, sets, bytes) and are saved gzip-compressed. Writes are saved on `flush()`, `close()` or leaving a `with` block, and `acquire()` saves at once.
+### Coming from Python's `shelve`
 
-This example stores web pages fetched with a [Selenium](https://www.selenium.dev/) driver: page HTML, a PNG screenshot, the set of links and a timestamp, all in one object. Selenium isn't needed by sqlite-store; `driver` is whatever WebDriver you already use.
+The [example from Python's `shelve` docs](https://docs.python.org/3/library/shelve.html#example), line for line. The API is the same; the difference is on disk.
+
+```python
+from sqlite_shelve import Connection
+
+key, data = "report", {"rows": list(range(10_000))}
+
+with Connection("store.db") as conn:  # open: one SQLite file, no suffixes added
+    d = conn.shelve()
+
+    d[key] = data              # store data at key, overwriting any old value;
+                               # pickled, then gzip-compressed on disk
+    data = d[key]              # retrieve a COPY of data at key (KeyError if no such key)
+    del d[key]                 # delete data stored at key (KeyError if no such key)
+
+    flag = key in d            # True if the key exists
+    klist = list(d.keys())     # a list of all existing keys
+
+    # Values are copies, as with shelve opened without writeback=True:
+    d["xx"] = [0, 1, 2]        # this works as expected, but...
+    d["xx"].append(3)          # *this doesn't!* d["xx"] is STILL [0, 1, 2]
+
+    temp = d["xx"]             # extract the copy
+    temp.append(5)             # mutate the copy
+    d["xx"] = temp             # store it back to persist it
+    print(d["xx"])             # [0, 1, 2, 5]
+
+# Leaving the with block saves and closes the file (or call conn.flush() / conn.close())
+```
+
+**Smaller files.** Every value is gzip-compressed before it's written. The same data, saved with Python 3.11 on Windows:
+
+| 100 segmentation masks (512×512 `uint8`) + 100 HTML pages | On disk |
+|---|---|
+| Python's `shelve` (`dbm.dumb` backend, 3 files) | 28.6 MB |
+| sqlite-store (1 file) | 0.51 MB, **56x smaller** |
+
+The test data is synthetic; real data usually compresses less, and data that's already compressed (JPEG, PNG bytes) barely shrinks. Python's `shelve` also has a `writeback=True` mode; sqlite-store doesn't, so reassign a value after changing it, as above.
+
+### Resume after a crash
+
+Segmentation labels: each image's filename maps to a greyscale label mask (a NumPy array, produced by your `segment()` model).
+
+**Before:** nothing is saved until the final `pickle.dump()`, so a crash loses everything and the rerun starts over.
+
+```python
+import pickle
+from pathlib import Path
+
+images = sorted(Path("images").glob("*.png"))
+
+labels = {path.name: segment(path) for path in images}  # filename -> label mask
+with open("labels.pkl", "wb") as f:
+    pickle.dump(labels, f)  # nothing is saved until this line
+```
+
+**After:** each mask is saved as soon as it's computed, so a rerun picks up where it left off.
+
+```python
+from pathlib import Path
+
+import numpy as np
+
+from sqlite_shelve import Connection, SqliteShelve
+
+images = sorted(Path("images").glob("*.png"))
+
+with Connection("labels.db") as conn:
+    labels: SqliteShelve[np.ndarray] = conn.shelve("labels")  # filename -> label mask
+    for path in images:
+        if path.name in labels:
+            continue  # done in an earlier run
+        labels[path.name] = segment(path)  # an H x W uint8 array, one grey level per class
+        conn.flush()  # saved now, so a crash after this line keeps it
+
+    mask = labels[images[0].name]  # comes back as the same NumPy array
+    print(mask.dtype, mask.shape, np.unique(mask))  # e.g. uint8 (4, 6) [0 1 2]
+```
+
+`flush()` per item is what survives a hard crash, like a killed process or a power cut. In very fast loops, flush every 100 items instead.
+
+### Store any Python object
+
+Web pages fetched with a [Selenium](https://www.selenium.dev/) driver: the HTML, a PNG screenshot, the set of links and a timestamp, stored as one dataclass. You don't need Selenium to use sqlite-store; `driver` is whatever WebDriver you already have.
 
 ```python
 from dataclasses import dataclass
@@ -70,11 +171,11 @@ with Connection("crawl.db", mode="r") as conn:
         print(url, page.title, len(page.screenshot), "bytes of PNG")
 ```
 
-As with `pickle`, a stored class such as `Page` must be importable wherever you read it back.
+As with `pickle`, a stored class like `Page` must be importable wherever you read it back.
 
-### JSON documents: query by field
+### Query JSON documents
 
-Document shelves store values as JSON text, so you can find documents by field. They work on every SQLite, using its JSON functions and indexes when available:
+Document shelves store values as JSON text, so you can find them by field. They use SQLite's JSON functions and indexes when available, and filter in Python when not.
 
 ```python
 from sqlite_shelve import Connection, JsonUnavailableError
@@ -94,9 +195,11 @@ with Connection("store.db") as conn:
         print(e)  # no JSON in this SQLite: find() still works, without an index
 ```
 
-See [json.md](json.md) for every supported operation, indexes and how it works without JSON support.
+More in [json.md](json.md): every supported operation, indexes, and how it works without JSON support.
 
 ## Comparison
+
+How sqlite-store compares with Yelp's sqlite3dbm, Python's `dbm.sqlite3`, sqlitedict and diskcache:
 
 | Feature | sqlite-store | Yelp | stdlib `dbm.sqlite3` | sqlitedict | diskcache |
 |---|---|---|---|---|---|
