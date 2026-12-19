@@ -107,6 +107,15 @@ class Connection:
             assert shelve_name in map(lambda t: t[1], self.sqlite_schema())
         return JsonShelve(self, table_name=shelve_name)
 
+    def table(self, table_name: str = None, mode="rw") -> "Table":
+        """A table of rows with columns, queried with expressions: t[(t.x > t.y) & (t.x > 3)].
+
+        Columns are added the first time a row has a new key; no schema is needed.
+        """
+        if "w" not in mode:
+            assert table_name in map(lambda t: t[1], self.sqlite_schema())
+        return Table(self, table_name=table_name)
+
     def sqlite_schema(self):
         return self._conn.execute("SELECT * from sqlite_schema").fetchall()
 
@@ -320,3 +329,292 @@ class JsonShelve(SqliteShelve[Any]):
         self._conn_sh._write(f'CREATE INDEX IF NOT EXISTS "{name}" ON {self.table_name}'
                              f"(json_extract(DATA, '{path}'))")
         return name
+
+
+# --- tables -------------------------------------------------------------------
+
+_SQL_VALUES = (int, float, str, bytes, bool, type(None))
+
+
+def _quote(name: str) -> str:
+    """Quote an SQL identifier, so any column or table name is safe."""
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"column and table names must be non-empty strings, not {name!r}")
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _check_value(value, what="value"):
+    if not isinstance(value, _SQL_VALUES):
+        raise TypeError(f"table {what}s must be int, float, str, bytes, bool or None, not "
+                        f"{type(value).__name__}; store other objects in a shelve")
+    return value
+
+
+class Expr:
+    """A query expression over table columns, built with Python operators and compiled to SQL.
+
+    Combine conditions with & (and), | (or) and ~ (not), with each comparison in
+    parentheses, as in NumPy and pandas: t[(t.x > t.y) & (t.x > 3)].
+    """
+    __hash__ = None
+
+    def _compile(self, columns) -> Tuple[str, list]:
+        raise NotImplementedError
+
+    def __bool__(self):
+        raise TypeError(
+            "A table query has no True/False value in Python, so 'and', 'or', 'not' and chained "
+            "comparisons don't work. Combine conditions with & | ~ and put each comparison in "
+            "parentheses, e.g. t[(t.x > t.y) & (t.x > 3)].")
+
+    # comparisons; == None and != None become IS NULL / IS NOT NULL
+    def __eq__(self, other):
+        return _Op("({} IS NULL)", self) if other is None else _Op("({} = {})", self, other)
+
+    def __ne__(self, other):
+        return _Op("({} IS NOT NULL)", self) if other is None else _Op("({} != {})", self, other)
+
+    def __lt__(self, other): return _Op("({} < {})", self, other)
+    def __le__(self, other): return _Op("({} <= {})", self, other)
+    def __gt__(self, other): return _Op("({} > {})", self, other)
+    def __ge__(self, other): return _Op("({} >= {})", self, other)
+
+    # logic
+    def __and__(self, other): return _Op("({} AND {})", self, other)
+    def __rand__(self, other): return _Op("({} AND {})", other, self)
+    def __or__(self, other): return _Op("({} OR {})", self, other)
+    def __ror__(self, other): return _Op("({} OR {})", other, self)
+    def __invert__(self): return _Op("(NOT {})", self)
+
+    # arithmetic; / is true division, as in Python (SQLite's / truncates integers)
+    def __add__(self, other): return _Op("({} + {})", self, other)
+    def __radd__(self, other): return _Op("({} + {})", other, self)
+    def __sub__(self, other): return _Op("({} - {})", self, other)
+    def __rsub__(self, other): return _Op("({} - {})", other, self)
+    def __mul__(self, other): return _Op("({} * {})", self, other)
+    def __rmul__(self, other): return _Op("({} * {})", other, self)
+    def __truediv__(self, other): return _Op("(CAST({} AS REAL) / {})", self, other)
+    def __rtruediv__(self, other): return _Op("(CAST({} AS REAL) / {})", other, self)
+    def __neg__(self): return _Op("(- {})", self)
+
+    def isin(self, values) -> "Expr":
+        """True where the value is one of values."""
+        values = list(values)
+        if not values:
+            return _Op("(0)")
+        return _Op("({} IN (" + ", ".join("{}" for _ in values) + "))", self, *values)
+
+    def between(self, low, high) -> "Expr":
+        """True where low <= value <= high."""
+        return _Op("({} BETWEEN {} AND {})", self, low, high)
+
+    def isnull(self) -> "Expr":
+        """True where the value is None, including rows that never set the column."""
+        return _Op("({} IS NULL)", self)
+
+    def notnull(self) -> "Expr":
+        return _Op("({} IS NOT NULL)", self)
+
+
+class _Col(Expr):
+    def __init__(self, name: str):
+        _quote(name)
+        self.name = name
+
+    def _compile(self, columns):
+        # a column no row has set yet reads as NULL, like a missing value
+        return (_quote(self.name) if self.name in columns else "NULL"), []
+
+    def __repr__(self):
+        return f"Column({self.name!r})"
+
+
+class _Op(Expr):
+    def __init__(self, template: str, *operands):
+        self.template, self.operands = template, operands
+        for o in operands:
+            if not isinstance(o, Expr):
+                _check_value(o, "query value")
+
+    def _compile(self, columns):
+        parts, params = [], []
+        for o in self.operands:
+            if isinstance(o, Expr):
+                sql, p = o._compile(columns)
+                parts.append(sql)
+                params.extend(p)
+            else:
+                parts.append("?")
+                params.append(o)
+        return self.template.format(*parts), params
+
+
+class Table:
+    """Rows of named columns in one SQLite table, with NumPy-style queries.
+
+    t.append({"x": 5, "y": 2}); t[(t.x > t.y) & (t.x > 3)]
+    Each row has an integer "id". New keys become new columns. Values must be
+    int, float, str, bytes, bool (stored as 1/0) or None.
+    """
+
+    def __init__(self, _conn_sh: "Connection", table_name: str = None):
+        self.table_name = "ROWS" if table_name is None else table_name
+        self._sql_name = _quote(self.table_name)
+        self._conn_sh = _conn_sh
+        self._conn = _conn_sh._conn
+        self._conn_sh._write(f'CREATE TABLE IF NOT EXISTS {self._sql_name} ("id" INTEGER PRIMARY KEY)')
+
+    # columns
+    @property
+    def columns(self) -> list:
+        """The names of the columns rows have set, in the order they were added (without "id")."""
+        return [r[1] for r in self._conn.execute(f"PRAGMA table_info({self._sql_name})") if r[1] != "id"]
+
+    def _all_columns(self) -> set:
+        return set(self.columns) | {"id"}
+
+    def _add_columns(self, names):
+        existing = self._all_columns()
+        for name in names:
+            if name not in existing:
+                self._conn_sh._write(f"ALTER TABLE {self._sql_name} ADD COLUMN {_quote(name)}")
+                existing.add(name)
+
+    def __getattr__(self, name: str) -> Expr:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return _Col(name)
+
+    # writing
+    def _check_row(self, row: Mapping):
+        if "id" in row:
+            raise ValueError('"id" is set by the table; leave it out of the row')
+        for key, value in row.items():
+            _quote(key)
+            _check_value(value)
+
+    def append(self, row: Mapping) -> int:
+        """Add a row and return its id. Keys not seen before become new columns."""
+        self._check_row(row)
+        self._add_columns(row.keys())
+        if not row:
+            return self._conn_sh._write(f"INSERT INTO {self._sql_name} DEFAULT VALUES").lastrowid
+        names = ", ".join(_quote(k) for k in row)
+        marks = ", ".join("?" for _ in row)
+        return self._conn_sh._write(f"INSERT INTO {self._sql_name} ({names}) VALUES ({marks})",
+                                    list(row.values())).lastrowid
+
+    def extend(self, rows) -> list:
+        """Add several rows; return their ids."""
+        return [self.append(row) for row in rows]
+
+    # reading
+    def _where(self, condition: Optional[Expr]):
+        if condition is None:
+            return "", []
+        sql, params = condition._compile(self._all_columns())
+        return f" WHERE {sql}", params
+
+    def __getitem__(self, key):
+        """t["x"]: a column. t[condition]: the matching rows. t[5]: the row with id 5."""
+        if isinstance(key, str):
+            return _Col(key)
+        if isinstance(key, Expr):
+            return Selection(self, key)
+        if isinstance(key, int) and not isinstance(key, bool):
+            rows = list(Selection(self, _Col("id") == key))
+            if not rows:
+                raise KeyError(key)
+            return rows[0]
+        raise TypeError("index a table with a column name, a condition such as t.x > 3, or a row id")
+
+    def __setitem__(self, key, values: Mapping):
+        """t[condition] = {"col": value}: update the matching rows. t[5] = {...}: update row 5."""
+        if isinstance(key, int) and not isinstance(key, bool):
+            if not Selection(self, _Col("id") == key).update(values):
+                raise KeyError(key)
+        elif isinstance(key, Expr):
+            Selection(self, key).update(values)
+        else:
+            raise TypeError("assign to t[condition] or t[row_id]")
+
+    def __delitem__(self, key):
+        """del t[condition]: delete the matching rows. del t[5]: delete row 5."""
+        if isinstance(key, int) and not isinstance(key, bool):
+            if not Selection(self, _Col("id") == key).delete():
+                raise KeyError(key)
+        elif isinstance(key, Expr):
+            Selection(self, key).delete()
+        else:
+            raise TypeError("delete t[condition] or t[row_id]")
+
+    def __iter__(self):
+        return iter(Selection(self, None))
+
+    def __len__(self):
+        return len(Selection(self, None))
+
+    def create_index(self, *columns: str) -> str:
+        """Index one or more columns, so queries on them don't scan every row. Returns the index name."""
+        self._add_columns(columns)
+        name = f"{self.table_name}__" + "__".join(re.sub(r"[^0-9A-Za-z_]", "_", c) for c in columns)
+        cols = ", ".join(_quote(c) for c in columns)
+        self._conn_sh._write(f"CREATE INDEX IF NOT EXISTS {_quote(name)} ON {self._sql_name} ({cols})")
+        return name
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self._conn_sh.flush()
+
+
+class Selection:
+    """The rows of a table that match a condition. Nothing runs until you use it."""
+
+    def __init__(self, table: Table, condition: Optional[Expr], columns: Optional[list] = None):
+        self._table, self._condition, self._columns = table, condition, columns
+
+    def __getitem__(self, key):
+        """sel[condition]: narrow further. sel[["x", "y"]]: only those columns."""
+        if isinstance(key, Expr):
+            condition = key if self._condition is None else (self._condition & key)
+            return Selection(self._table, condition, self._columns)
+        if isinstance(key, (list, tuple)) and all(isinstance(k, str) for k in key):
+            return Selection(self._table, self._condition, list(key))
+        raise TypeError("index a selection with a condition or a list of column names")
+
+    def __iter__(self) -> Iterator[dict]:
+        t = self._table
+        existing = t._all_columns()
+        names = ["id"] + t.columns if self._columns is None else list(self._columns)
+        select = ", ".join(_quote(n) if n in existing else "NULL" for n in names)
+        where, params = t._where(self._condition)
+        cursor = t._conn.execute(f'SELECT {select} FROM {t._sql_name}{where} ORDER BY "id"', params)
+        return (dict(zip(names, row)) for row in cursor)
+
+    def __len__(self):
+        where, params = self._table._where(self._condition)
+        return self._table._conn.execute(f"SELECT COUNT(*) FROM {self._table._sql_name}{where}",
+                                         params).fetchone()[0]
+
+    def __repr__(self):
+        return f"<Selection of {len(self)} rows from {self._table.table_name!r}>"
+
+    def update(self, values: Mapping) -> int:
+        """Set columns on every matching row; returns how many rows changed."""
+        t = self._table
+        t._check_row(values)
+        if not values:
+            return 0
+        t._add_columns(values.keys())
+        sets = ", ".join(f"{_quote(k)} = ?" for k in values)
+        where, params = t._where(self._condition)
+        return t._conn_sh._write(f"UPDATE {t._sql_name} SET {sets}{where}",
+                                 list(values.values()) + params).rowcount
+
+    def delete(self) -> int:
+        """Delete every matching row; returns how many were deleted."""
+        t = self._table
+        where, params = t._where(self._condition)
+        return t._conn_sh._write(f"DELETE FROM {t._sql_name}{where}", params).rowcount

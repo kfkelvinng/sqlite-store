@@ -9,6 +9,7 @@
 - **Crash-safe and resumable:** every `flush()` is on disk, so a rerun skips finished work.
 - **Many shelves in one file:** several processes can share it, and `acquire()` lets exactly one of them claim a key.
 - **JSON documents:** look values up by field with `find()`, with indexes when SQLite supports JSON.
+- **Tables without a schema:** rows of columns queried NumPy-style, like `t[(t.x > t.y) & (t.x > 3)]`, run as SQL.
 
 ## Install
 
@@ -163,6 +164,29 @@ with Connection("store.db") as conn:
 
 More in [json.md](json.md): every supported operation, indexes, and how it works without JSON support.
 
+### Query tables
+
+Tables store rows of named columns, and you query them with NumPy-style expressions that run as SQL. There's no schema to declare: a column appears the first time a row uses it.
+
+```python
+from sqlite_shelve import Connection
+
+with Connection("store.db") as conn:
+    t = conn.table("points")  # no schema: a column appears the first time a row uses it
+    t.extend([{"x": 5, "y": 2}, {"x": 1, "y": 9}, {"x": 7, "label": "a"}])
+
+    print(list(t[(t.x > t.y) & (t.x > 3)]))        # [{'id': 1, 'x': 5, 'y': 2, 'label': None}]
+    print(len(t[t.label.isnull()]))                # 2
+    print([row["x"] for row in t[t.x.between(2, 8)]])  # [5, 7]
+
+    t[t.x > 4] = {"checked": True}  # update the matching rows, adding a "checked" column
+    del t[t.y > 8]                  # delete the matching rows
+    t.create_index("x")             # queries on x no longer scan every row
+    print(t.columns, len(t))        # ['x', 'y', 'label', 'checked'] 2
+```
+
+Wrap each comparison in parentheses and combine them with `&`, `|` and `~`, as in NumPy and pandas. More in [table.md](table.md): every operation, how missing values behave, and indexes.
+
 ## Comparison
 
 How sqlite-store compares with Yelp's sqlite3dbm, Python's `dbm.sqlite3`, sqlitedict and diskcache:
@@ -185,8 +209,8 @@ How sqlite-store compares with Yelp's sqlite3dbm, Python's `dbm.sqlite3`, sqlite
 | Memoize decorator, queues, ordered index | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
 | Fast bulk `update` / `clear` | ❌ (one row at a time) | ✅ | ✅ | ✅ | ✅ |
-| Query by value (document store) | ✅ `documents().find()`, in SQL or with a Python fallback ([json.md](json.md)) | ❌ | ❌ | ❌ | Tags only |
-| Tests | 82 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
+| Query by value | ✅ `table()`: comparisons, `&` `\|` `~`, arithmetic, ranges ([table.md](table.md)); `documents().find()`: equality on JSON fields ([json.md](json.md)) | ❌ | ❌ | ❌ | Tags only |
+| Tests | 137 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
 | Package installs code | ✅ | ✅ | Built in | ✅ | ✅ |
 
 [Read more in COMPARISON.md](COMPARISON.md): what each library is, a detailed side-by-side with Yelp's sqlite3dbm, fixed problems, known gaps and the roadmap.
