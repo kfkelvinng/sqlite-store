@@ -1,5 +1,6 @@
 # sqlite-store
 
+[![PyPI](https://img.shields.io/pypi/v/sqlite-store)](https://pypi.org/project/sqlite-store/)
 ![Tests](https://github.com/kfkelvinng/sqlite-store/actions/workflows/tests.yml/badge.svg)
 
 ![Your Python code stores objects with conn.shelve(), JSON documents with conn.documents() and rows with conn.table(), all in one compressed SQLite file](doc/overview.svg)
