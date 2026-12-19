@@ -5,7 +5,7 @@
 **A Python dict that lives in a compressed SQLite file.** Store any pickle-able object, pick up where you left off after a crash, and query JSON documents. One file, no dependencies. Comes with:
 - **A drop-in dict:** `[]`, `in`, `len`, `get`, `update`, iteration, and `SqliteShelve[T]` type hints.
 - **Compressed on disk:** every value is pickled, then gzip-compressed. In a test with segmentation masks and HTML pages, the file was 56x smaller than Python's `shelve`.
-- **Anything pickle can store:** NumPy arrays, dataclasses, datetimes, sets and bytes.
+- **Anything pickle can store:** NumPy arrays, PyTorch tensors, dataclasses, datetimes, sets and bytes.
 - **Crash-safe and resumable:** every `flush()` is on disk, so a rerun skips finished work.
 - **Many shelves in one file:** several processes can share it, and `acquire()` lets exactly one of them claim a key.
 - **JSON documents:** look values up by field with `find()`, with indexes when SQLite supports JSON.
@@ -18,7 +18,7 @@ pip install git+https://github.com/kfkelvinng/sqlite-store
 
 Or drop `sqlite_shelve.py` into your project, or add this repo as a git submodule.
 
-## Examples
+## Usage
 
 ### Coming from Python's `shelve`
 
@@ -61,47 +61,84 @@ with Connection("store.db") as conn:  # open: one SQLite file, no suffixes added
 
 The test data is synthetic; real data usually compresses less, and data that's already compressed (JPEG, PNG bytes) barely shrinks. Python's `shelve` also has a `writeback=True` mode; sqlite-store doesn't, so reassign a value after changing it, as above.
 
-### Resume after a crash
+### Cache preprocessing in a PyTorch `Dataset`
 
-Segmentation labels: each image's filename maps to a greyscale label mask (a NumPy array, produced by your `segment()` model).
+Decoding and transforming images in `__getitem__` repeats the same work every epoch. Instead, save each preprocessed tensor in a shelve the first time. Later epochs read it from the cache, all DataLoader workers share one file, and if training crashes, the rerun only preprocesses what's missing. PyTorch is only needed by this example, not by sqlite-store.
 
-**Before:** nothing is saved until the final `pickle.dump()`, so a crash loses everything and the rerun starts over.
-
-```python
-import pickle
-from pathlib import Path
-
-images = sorted(Path("images").glob("*.png"))
-
-labels = {path.name: segment(path) for path in images}  # filename -> label mask
-with open("labels.pkl", "wb") as f:
-    pickle.dump(labels, f)  # nothing is saved until this line
-```
-
-**After:** each mask is saved as soon as it's computed, so a rerun picks up where it left off.
+**Before:** every image is decoded and preprocessed again on every epoch.
 
 ```python
-from pathlib import Path
+import csv
 
-import numpy as np
+import torch
+from torch.utils.data import Dataset
+from torchvision.io import read_image
+from torchvision.transforms import v2
 
-from sqlite_shelve import Connection, SqliteShelve
+transform = v2.Compose([v2.Resize((224, 224), antialias=True), v2.ToDtype(torch.float32, scale=True)])
 
-images = sorted(Path("images").glob("*.png"))
 
-with Connection("labels.db") as conn:
-    labels: SqliteShelve[np.ndarray] = conn.shelve("labels")  # filename -> label mask
-    for path in images:
-        if path.name in labels:
-            continue  # done in an earlier run
-        labels[path.name] = segment(path)  # an H x W uint8 array, one grey level per class
-        conn.flush()  # saved now, so a crash after this line keeps it
+class CustomImageDataset(Dataset):
+    def __init__(self):
+        with open("labels.csv", newline="") as f:
+            self.img_labels = [(name, int(label)) for name, label in csv.reader(f)]
 
-    mask = labels[images[0].name]  # comes back as the same NumPy array
-    print(mask.dtype, mask.shape, np.unique(mask))  # e.g. uint8 (4, 6) [0 1 2]
+    def __len__(self):
+        return len(self.img_labels)
+
+    def __getitem__(self, idx):
+        name, label = self.img_labels[idx]
+        return transform(read_image(f"images/{name}")), label  # decode and preprocess, every epoch
 ```
 
-`flush()` per item is what survives a hard crash, like a killed process or a power cut. In very fast loops, flush every 100 items instead.
+**After:** each image is preprocessed once, then read from `preprocessed.db`.
+
+```python
+import csv
+
+import torch
+from torch.utils.data import DataLoader, Dataset
+from torchvision.io import read_image
+from torchvision.transforms import v2
+
+from sqlite_shelve import Connection
+
+transform = v2.Compose([v2.Resize((224, 224), antialias=True), v2.ToDtype(torch.float32, scale=True)])
+
+
+class CustomImageDataset(Dataset):
+    def __init__(self):
+        with open("labels.csv", newline="") as f:
+            self.img_labels = [(name, int(label)) for name, label in csv.reader(f)]
+        self.conn = self.cache = None  # opened lazily, once in each DataLoader worker
+
+    def __getstate__(self):  # workers get a copy without the open connection
+        return {**self.__dict__, "conn": None, "cache": None}
+
+    def __len__(self):
+        return len(self.img_labels)
+
+    def __getitem__(self, idx):
+        name, label = self.img_labels[idx]
+        if self.cache is None:
+            self.conn = Connection("preprocessed.db", timeout=60)  # workers share one file
+            self.cache = self.conn.shelve("images")
+        if name not in self.cache:
+            self.cache[name] = transform(read_image(f"images/{name}"))  # preprocess once
+            self.conn.flush()  # saved now: survives a crash, visible to other workers
+        return self.cache[name], label
+
+
+if __name__ == "__main__":  # needed for DataLoader workers on Windows and macOS
+    loader = DataLoader(CustomImageDataset(), batch_size=4, num_workers=2)
+    for epoch in range(3):
+        for images, labels in loader:  # epoch 1 preprocesses; later epochs, and reruns, read the cache
+            pass                       # train here
+    print(images.shape, images.dtype)  # torch.Size([4, 3, 224, 224]) torch.float32
+```
+
+The cache is keyed by file name, so delete `preprocessed.db` after changing the transform. Apply random augmentations after reading from the cache, or every epoch gets the same one.
+
 ### Query JSON documents
 
 Document shelves store values as JSON text, so you can find them by field. They use SQLite's JSON functions and indexes when available, and filter in Python when not.
