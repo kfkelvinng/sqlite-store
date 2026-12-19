@@ -14,7 +14,22 @@ pip install git+https://github.com/kfkelvinng/sqlite-store
 
 ### Resumable processing: save results as you go
 
-Replace pickling one big dict at the end with a shelve you fill one item at a time. Here each image's filename maps to a greyscale label mask for segmentation, a NumPy array. Each result is saved as soon as it's computed, so if the run crashes, rerunning the same loop skips the finished images and picks up where it left off. NumPy is only needed by this example, not by sqlite-store.
+Replace pickling one big dict at the end with a shelve you fill one item at a time. Here each image's filename maps to a greyscale label mask for segmentation, a NumPy array. NumPy is only needed by this example, not by sqlite-store; `segment()` stands for your model.
+
+**Before:** every result stays in memory until the final `pickle.dump()`. A crash partway through loses all of them, and the rerun starts again from the first image.
+
+```python
+import pickle
+from pathlib import Path
+
+images = sorted(Path("images").glob("*.png"))
+
+labels = {path.name: segment(path) for path in images}  # filename -> label mask
+with open("labels.pkl", "wb") as f:
+    pickle.dump(labels, f)  # nothing is saved until this line
+```
+
+**After:** each result is saved as soon as it's computed. If the run crashes, rerun the same loop: finished images are skipped, and it picks up where it left off.
 
 ```python
 from pathlib import Path
@@ -23,13 +38,6 @@ import numpy as np
 
 from sqlite_shelve import Connection, SqliteShelve
 
-# Instead of building one big dict and pickling it at the end:
-#
-#     labels = {path.name: segment(path) for path in images}
-#     pickle.dump(labels, open("labels.pkl", "wb"))  # crash before this: everything lost
-#
-# store each result as soon as it's ready. If the run crashes, run it again:
-# finished images are skipped, and it picks up where it left off.
 images = sorted(Path("images").glob("*.png"))
 
 with Connection("labels.db") as conn:
@@ -37,7 +45,7 @@ with Connection("labels.db") as conn:
     for path in images:
         if path.name in labels:
             continue  # done in an earlier run
-        labels[path.name] = segment(path)  # your model: an H x W uint8 array, one grey level per class
+        labels[path.name] = segment(path)  # an H x W uint8 array, one grey level per class
         conn.flush()  # saved now, so a crash after this line keeps it
 
     mask = labels[images[0].name]  # comes back as the same NumPy array
