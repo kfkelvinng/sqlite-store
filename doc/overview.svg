@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" viewBox="0 0 900 420" role="img" aria-labelledby="title desc">
+  <title id="title">How sqlite-store works</title>
+  <desc id="desc">Three ways to store data from Python code, all in one compressed SQLite file. conn.shelve() stores any pickle-able object, pickled and gzip-compressed. conn.documents() stores JSON documents you can query by field. conn.table() stores rows of columns queried with NumPy-style expressions compiled to SQL.</desc>
+  <style>
+    .bg { fill: #ffffff; }
+    .card { fill: #f6f8fa; stroke: #d0d7de; }
+    .file { fill: none; stroke: #8c959f; }
+    .grid { stroke: #d0d7de; }
+    .text { fill: #1f2328; }
+    .muted { fill: #59636e; }
+    .blue { fill: #0969da; } .blue-s { stroke: #0969da; }
+    .green { fill: #1a7f37; } .green-s { stroke: #1a7f37; }
+    .purple { fill: #8250df; } .purple-s { stroke: #8250df; }
+    .pill { fill: #ddf4ff; stroke: #54aeff; }
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; }
+      .card { fill: #161b22; stroke: #30363d; }
+      .file { fill: none; stroke: #6e7681; }
+      .grid { stroke: #30363d; }
+      .text { fill: #e6edf3; }
+      .muted { fill: #9198a1; }
+      .blue { fill: #4493f8; } .blue-s { stroke: #4493f8; }
+      .green { fill: #3fb950; } .green-s { stroke: #3fb950; }
+      .purple { fill: #a371f7; } .purple-s { stroke: #a371f7; }
+      .pill { fill: #121d2f; stroke: #1f6feb; }
+    }
+  </style>
+  <rect class="bg" x="0" y="0" width="900" height="420" rx="12"/>
+
+  <!-- column headings -->
+  <text class="text sans" x="30" y="36" font-size="16" font-weight="600">Your Python code</text>
+  <text class="text sans" x="530" y="36" font-size="16" font-weight="600">One compressed SQLite file</text>
+
+  <!-- left: three ways in -->
+  <g>
+    <rect class="card" x="30" y="56" width="360" height="88" rx="8" stroke-width="1"/>
+    <rect class="blue" x="30" y="56" width="5" height="88" rx="2"/>
+    <text class="blue mono" x="50" y="82" font-size="14" font-weight="700">conn.shelve("cache")</text>
+    <text class="text mono" x="50" y="106" font-size="13">cache["img_001"] = mask  # a NumPy array</text>
+    <text class="muted sans" x="50" y="129" font-size="12.5">A dict for anything pickle can store</text>
+  </g>
+  <g>
+    <rect class="card" x="30" y="156" width="360" height="88" rx="8" stroke-width="1"/>
+    <rect class="green" x="30" y="156" width="5" height="88" rx="2"/>
+    <text class="green mono" x="50" y="182" font-size="14" font-weight="700">conn.documents("people")</text>
+    <text class="text mono" x="50" y="206" font-size="13">docs.find(city="LDN")</text>
+    <text class="muted sans" x="50" y="229" font-size="12.5">JSON documents, looked up by field</text>
+  </g>
+  <g>
+    <rect class="card" x="30" y="256" width="360" height="88" rx="8" stroke-width="1"/>
+    <rect class="purple" x="30" y="256" width="5" height="88" rx="2"/>
+    <text class="purple mono" x="50" y="282" font-size="14" font-weight="700">conn.table("points")</text>
+    <text class="text mono" x="50" y="306" font-size="13">t[(t.x &gt; t.y) &amp; (t.x &gt; 3)]</text>
+    <text class="muted sans" x="50" y="329" font-size="12.5">Rows of columns, no schema, queried in SQL</text>
+  </g>
+
+  <!-- arrows -->
+  <line class="blue-s" x1="398" y1="100" x2="538" y2="100" stroke-width="2"/>
+  <path class="blue" d="M548 100 L536 94 L536 106 z"/>
+  <text class="muted sans" x="466" y="91" font-size="12" text-anchor="middle">pickle + gzip</text>
+  <line class="green-s" x1="398" y1="200" x2="538" y2="200" stroke-width="2"/>
+  <path class="green" d="M548 200 L536 194 L536 206 z"/>
+  <text class="muted sans" x="466" y="191" font-size="12" text-anchor="middle">JSON text</text>
+  <line class="purple-s" x1="398" y1="300" x2="538" y2="300" stroke-width="2"/>
+  <path class="purple" d="M548 300 L536 294 L536 306 z"/>
+  <text class="muted sans" x="466" y="291" font-size="12" text-anchor="middle">compiled to SQL</text>
+
+  <!-- right: the file -->
+  <rect class="file" x="530" y="48" width="340" height="304" rx="10" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <rect class="bg" x="736" y="40" width="122" height="18"/>
+  <text class="text mono" x="797" y="54" font-size="13" font-weight="700" text-anchor="middle">store.db</text>
+
+  <!-- shelve table -->
+  <g>
+    <rect class="card" x="550" y="64" width="300" height="72" rx="6" stroke-width="1"/>
+    <text class="blue mono" x="562" y="83" font-size="12" font-weight="700">cache</text>
+    <line class="grid" x1="550" y1="91" x2="850" y2="91" stroke-width="1"/>
+    <text class="muted mono" x="562" y="106" font-size="12">NAME</text>
+    <text class="muted mono" x="660" y="106" font-size="12">DATA</text>
+    <line class="grid" x1="650" y1="91" x2="650" y2="136" stroke-width="1"/>
+    <text class="text mono" x="562" y="126" font-size="12">img_001</text>
+    <text class="text mono" x="660" y="126" font-size="12">1f8b0800… (gzip)</text>
+  </g>
+  <!-- documents table -->
+  <g>
+    <rect class="card" x="550" y="164" width="300" height="72" rx="6" stroke-width="1"/>
+    <text class="green mono" x="562" y="183" font-size="12" font-weight="700">people</text>
+    <line class="grid" x1="550" y1="191" x2="850" y2="191" stroke-width="1"/>
+    <text class="muted mono" x="562" y="206" font-size="12">NAME</text>
+    <text class="muted mono" x="620" y="206" font-size="12">DATA</text>
+    <line class="grid" x1="610" y1="191" x2="610" y2="236" stroke-width="1"/>
+    <text class="text mono" x="562" y="226" font-size="12">bob</text>
+    <text class="text mono" x="620" y="226" font-size="12">{"age":25,"city":"LDN"}</text>
+  </g>
+  <!-- rows table -->
+  <g>
+    <rect class="card" x="550" y="264" width="300" height="72" rx="6" stroke-width="1"/>
+    <text class="purple mono" x="562" y="283" font-size="12" font-weight="700">points</text>
+    <line class="grid" x1="550" y1="291" x2="850" y2="291" stroke-width="1"/>
+    <text class="muted mono" x="562" y="306" font-size="12">id</text>
+    <text class="muted mono" x="622" y="306" font-size="12">x</text>
+    <text class="muted mono" x="682" y="306" font-size="12">y</text>
+    <text class="muted mono" x="742" y="306" font-size="12">label</text>
+    <line class="grid" x1="610" y1="291" x2="610" y2="336" stroke-width="1"/>
+    <line class="grid" x1="670" y1="291" x2="670" y2="336" stroke-width="1"/>
+    <line class="grid" x1="730" y1="291" x2="730" y2="336" stroke-width="1"/>
+    <text class="text mono" x="562" y="326" font-size="12">1</text>
+    <text class="text mono" x="622" y="326" font-size="12">5</text>
+    <text class="text mono" x="682" y="326" font-size="12">2</text>
+    <text class="muted mono" x="742" y="326" font-size="12">NULL</text>
+  </g>
+
+  <!-- bottom: why -->
+  <g class="sans" font-size="13">
+    <rect class="pill" x="30" y="370" width="268" height="32" rx="16" stroke-width="1"/>
+    <text class="text" x="164" y="391" text-anchor="middle">56× smaller than Python's shelve</text>
+    <rect class="pill" x="316" y="370" width="268" height="32" rx="16" stroke-width="1"/>
+    <text class="text" x="450" y="391" text-anchor="middle">Crash-safe: flush() is on disk</text>
+    <rect class="pill" x="602" y="370" width="268" height="32" rx="16" stroke-width="1"/>
+    <text class="text" x="736" y="391" text-anchor="middle">Many processes share one file</text>
+  </g>
+</svg>
