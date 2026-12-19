@@ -1,25 +1,66 @@
 # A Shelve and Document Store backed by Sqlite3
 
-Minimum extenral dependencies
-Install simply drop into your project by downloading as zip or add a git submodule
+A typed, dict-like store on top of SQLite, with no external dependencies. Each shelve is a table, so one file can hold many.
 
-## Comparison with Yelp's sqlite3dbm
+## Install
 
-[Yelp/sqlite3dbm](https://github.com/Yelp/sqlite3dbm) is an older SQLite-backed dbm/shelve module. How the two compare:
+Drop `sqlite_shelve.py` into your project (or add this repo as a git submodule), or install with pip:
 
-| | **sqlite-store** | **Yelp/sqlite3dbm** |
-|---|---|---|
-| Python | 3 | 2.5–2.7 only (does not import on Python 3) |
-| Last updated | 2026 | 2011 |
-| Size | ~110 lines, one file | ~610 lines (`dbm.py` + `sshelve.py`) |
-| Design | `Connection` → `SqliteShelve[V]`, a typed `MutableMapping` | `SqliteMap` (dbm interface) wrapped by a `shelve.Shelf` subclass |
-| Tables per file | Many: one shelve per table | One fixed `kv_table` |
-| Values | pickle + gzip, stored as BLOB (bz2 also readable) | Strings in `dbm`, pickled by `sshelve`, stored as TEXT |
-| Commits | Batched: on `flush()`, `close()` or leaving a `with` block | After every write |
-| Open modes | Read-write, or read-only via a `?mode=ro` URI | dbm flags `r` / `w` / `c` / `n`, plus file permissions |
-| Dict API | Full `MutableMapping`: `[]`, `del`, `in`, `len`, iteration, `get`, `pop`, `popitem`, `setdefault`, `update`, `clear`, `keys` / `values` / `items` | The same, plus `has_key` |
-| Extras | `acquire()`: atomic insert-if-absent, usable as a simple lock | `get_many()` / `select()`: batched key lookups |
-| Threads | One connection can be shared across threads (`check_same_thread=False`) | Documented as not thread-safe |
-| Tests / docs | None yet | 49 tests, Sphinx docs |
+```
+pip install git+https://github.com/kfkelvinng/sqlite-store
+```
 
-For a deeper comparison that includes the standard library, sqlitedict and diskcache, plus known gaps and a roadmap, see [COMPARISON.md](COMPARISON.md).
+## Usage
+
+```python
+from sqlite_shelve import Connection, SqliteShelve
+
+# Writes are saved on flush(), close() or leaving the with block
+with Connection("store.db") as conn:
+    users: SqliteShelve[dict] = conn.shelve("users")  # one table per shelve
+    users["alice"] = {"age": 30, "tags": ["admin"]}
+    users.update(bob={"age": 25})
+
+    print(users["alice"]["age"])          # 30
+    print(users.get("carol", "missing"))  # missing
+    print(sorted(users))                  # ['alice', 'bob']
+
+    # acquire() inserts only if the key is absent and saves at once,
+    # so exactly one process wins
+    jobs = conn.shelve("jobs")
+    if jobs.acquire("nightly-report", "worker-1"):
+        print("worker-1 runs the report")
+
+# Several processes can share the file; wait up to 30 s for another writer
+with Connection("store.db", timeout=30) as conn:
+    conn.shelve("users")["carol"] = {"age": 41}
+
+with Connection("store.db", mode="r") as conn:
+    print(len(conn.shelve("users", mode="r")))  # 3
+```
+
+## Comparison
+
+| Feature | sqlite-store | Yelp | stdlib `dbm.sqlite3` | sqlitedict | diskcache |
+|---|---|---|---|---|---|
+| Full dict API | ✅ | ✅ | ✅ (via `shelve`) | ✅ | ✅ |
+| Typed values (`SqliteShelve[MyType]`) | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Several tables in one file | ✅ | ❌ | ❌ | ✅ | ❌ |
+| Built-in compression | ✅ gzip | ❌ | ❌ | Do-it-yourself | ✅ (JSON + zlib option) |
+| Pluggable serializer (JSON etc., not just pickle) | ❌ | ❌ | ❌ | ✅ | ✅ |
+| Open modes `r` / `w` / `c` / `n` | Partial (`rw` or read-only) | ✅ | ✅ | ✅ | n/a |
+| Choose per-write or batched commits | Batched only | Per-write only | Per-write only | ✅ either | Per-write, plus `transact()` |
+| Safe with several threads | Shares one connection, no locking | ❌ | ❌ | ✅ (one background writer thread) | ✅ |
+| Safe with several processes | ✅ Basic (WAL mode, configurable wait) | ❌ | Basic | Basic | ✅ (designed for it) |
+| Atomic insert-if-absent | ✅ `acquire()` | ❌ | ❌ | ❌ | ✅ `add()` |
+| Atomic counters (`incr` / `decr`) | ❌ | ❌ | ❌ | ❌ | ✅ |
+| Locks and semaphores across processes | Partial (`acquire()` commits at once, so it works as a one-shot claim) | ❌ | ❌ | ❌ | ✅ `Lock`, `RLock`, `BoundedSemaphore` |
+| Expiry, size limits, LRU/LFU eviction | ❌ | ❌ | ❌ | ❌ | ✅ |
+| Memoize decorator, queues, ordered index | ❌ | ❌ | ❌ | ❌ | ✅ |
+| Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
+| Fast bulk `update` / `clear` | ❌ (one row at a time) | ✅ | ✅ | ✅ | ✅ |
+| Query by value (document store) | ❌ (README describes it, code doesn't) | ❌ | ❌ | ❌ | Tags only |
+| Tests | 17 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
+| Package installs code | ✅ | ✅ | Built in | ✅ | ✅ |
+
+[Read more in COMPARISON.md](COMPARISON.md): what each library is, a detailed side-by-side with Yelp's sqlite3dbm, fixed problems, known gaps and the roadmap.

@@ -10,7 +10,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 
 | Library | What it is | Status |
 |---|---|---|
-| **sqlite-store** | Typed dict-like shelves, several tables per file, values pickled and gzip-compressed | Active, ~110 lines |
+| **sqlite-store** | Typed dict-like shelves, several tables per file, values pickled and gzip-compressed | Active, ~150 lines |
 | **[Yelp/sqlite3dbm](https://github.com/Yelp/sqlite3dbm)** | A dbm-style key-value store with a `shelve` wrapper | Python 2 only, untouched since 2011 |
 | **Python's `shelve` + `dbm.sqlite3`** | Built into Python from 3.13, where new dbm files use SQLite by default | Maintained; not available before 3.13 |
 | **[sqlitedict](https://github.com/piskvorky/sqlitedict)** | The best-known "dict stored in SQLite" package | Mature, widely used |
@@ -36,9 +36,28 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 | Memoize decorator, queues, ordered index | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
 | Fast bulk `update` / `clear` | ❌ (one row at a time) | ✅ | ✅ | ✅ | ✅ |
-| Query by value (document store) | ❌ (README describes it, code doesn't) | ❌ | ❌ | ❌ | Tags only |
+| Query by value (document store) | ❌ (the README title promises it, code doesn't) | ❌ | ❌ | ❌ | Tags only |
 | Tests | 17 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
 | Package installs code | ✅ | ✅ | Built in | ✅ | ✅ |
+
+## Side by side with Yelp's sqlite3dbm
+
+[Yelp/sqlite3dbm](https://github.com/Yelp/sqlite3dbm) is the closest of these to sqlite-store: an older SQLite-backed dbm/shelve module. In more detail:
+
+| | **sqlite-store** | **Yelp/sqlite3dbm** |
+|---|---|---|
+| Python | 3.6+ (tested on 3.10 and 3.13) | 2.5–2.7 only (does not import on Python 3) |
+| Last updated | 2026 | 2011 |
+| Size | ~150 lines, one file | ~610 lines (`dbm.py` + `sshelve.py`) |
+| Design | `Connection` → `SqliteShelve[V]`, a typed `MutableMapping` | `SqliteMap` (dbm interface) wrapped by a `shelve.Shelf` subclass |
+| Tables per file | Many: one shelve per table | One fixed `kv_table` |
+| Values | pickle + gzip, stored as BLOB (bz2 also readable) | Strings in `dbm`, pickled by `sshelve`, stored as TEXT |
+| Commits | Batched: on `flush()`, `close()` or leaving a `with` block; `acquire()` saves at once | After every write |
+| Open modes | Read-write, or read-only via a `?mode=ro` URI | dbm flags `r` / `w` / `c` / `n`, plus file permissions |
+| Dict API | Full `MutableMapping`: `[]`, `del`, `in`, `len`, iteration, `get`, `pop`, `popitem`, `setdefault`, `update`, `clear`, `keys` / `values` / `items` | The same, plus `has_key` |
+| Extras | `acquire()`: atomic insert-if-absent, usable as a simple lock | `get_many()` / `select()`: batched key lookups |
+| Threads | One connection can be shared across threads (`check_same_thread=False`) | Documented as not thread-safe |
+| Tests / docs | 17 tests, CI on Linux and Windows; this README | 49 tests, Sphinx docs |
 
 ## Fixed problems
 
@@ -73,7 +92,7 @@ diskcache handles this with WAL mode, very short transactions and retries.
 2. **Table names go into SQL unescaped.** A table name taken from user input can break the query or inject SQL.
 3. **Missing open modes.** There's no `n` (start fresh) or `c` (create only if missing). Read-only mode depends on `sqlite_schema`, which needs SQLite 3.33 or later.
 4. **Slow bulk operations.** `clear()` and `update()` run one SQL statement per row. A single `DELETE` and batched inserts would be much faster.
-5. **The "Document Store" half of the README isn't built.** The JSON1 notes describe querying inside stored values, but values are stored as pickled, compressed blobs that SQLite can't look inside.
+5. **The "Document Store" half of the README title isn't built.** Querying inside stored values would need SQLite's JSON1 functions, but values are stored as pickled, compressed blobs that SQLite can't look inside.
 6. **Cache features.** Expiry, size limits and eviction are only worth adding for use as a cache; otherwise diskcache already covers that.
 
 ## Roadmap
