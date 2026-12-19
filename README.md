@@ -21,3 +21,5 @@ Install simply drop into your project by downloading as zip or add a git submodu
 | Extras | `acquire()`: atomic insert-if-absent, usable as a simple lock | `get_many()` / `select()`: batched key lookups |
 | Threads | One connection can be shared across threads (`check_same_thread=False`) | Documented as not thread-safe |
 | Tests / docs | None yet | 49 tests, Sphinx docs |
+
+For a deeper comparison that includes the standard library, sqlitedict and diskcache, plus known gaps and a roadmap, see [COMPARISON.md](COMPARISON.md).
