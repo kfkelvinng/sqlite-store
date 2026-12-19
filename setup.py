@@ -1,4 +1,4 @@
-from setuptools import setup, find_packages
+from setuptools import setup
 
 setup(
     name="sqlite-store",
@@ -8,6 +8,6 @@ setup(
     long_description_content_type="text/markdown",
     url="https://github.com/kfkelvinng/sqlite-store",
     author="Kelvin Ng",
-    packages=find_packages(exclude=["tests", "tests.*"]),
-    python_requires=">=3.0",
+    py_modules=["sqlite_shelve"],
+    python_requires=">=3.6",
 )
