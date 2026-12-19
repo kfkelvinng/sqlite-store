@@ -2,6 +2,8 @@
 
 ![Tests](https://github.com/kfkelvinng/sqlite-store/actions/workflows/tests.yml/badge.svg)
 
+![Your Python code stores objects with conn.shelve(), JSON documents with conn.documents() and rows with conn.table(), all in one compressed SQLite file](doc/overview.svg)
+
 **A Python dict that lives in a compressed SQLite file.** Store any pickle-able object, pick up where you left off after a crash, and query JSON documents. One file, no dependencies. Comes with:
 - **A drop-in dict:** `[]`, `in`, `len`, `get`, `update`, iteration, and `SqliteShelve[T]` type hints.
 - **Compressed on disk:** every value is pickled, then gzip-compressed. In a test with segmentation masks and HTML pages, the file was 56x smaller than Python's `shelve`.
