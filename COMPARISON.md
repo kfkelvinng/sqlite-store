@@ -4,7 +4,7 @@
 
 ## Summary
 
-sqlite-store is the only library here that combines **typed shelves, several tables in one file, and built-in compression**. It still falls behind on **tests** and on **features like expiry, locking and querying values** that the stronger alternatives have. Two problems found while writing this, with writes from several processes and with packaging, have since been fixed.
+sqlite-store is the only library here that combines **typed shelves, several tables in one file, and built-in compression**. It still falls behind on **features like expiry, locking and querying values** that the stronger alternatives have. Two problems found while writing this, with writes from several processes and with packaging, have since been fixed.
 
 ## The libraries
 
@@ -37,7 +37,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 | Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
 | Fast bulk `update` / `clear` | ❌ (one row at a time) | ✅ | ✅ | ✅ | ✅ |
 | Query by value (document store) | ❌ (README describes it, code doesn't) | ❌ | ❌ | ❌ | Tags only |
-| Tests | None | 49 | CPython's tests | ✅ | Extensive |
+| Tests | 17 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
 | Package installs code | ✅ | ✅ | Built in | ✅ | ✅ |
 
 ## Fixed problems
@@ -69,13 +69,12 @@ diskcache handles this with WAL mode, very short transactions and retries.
 
 ## Other gaps, most important first
 
-1. **Tests.** There are none.
-2. **Pickle-only storage.** Opening a database file someone else made runs whatever code they hid in it. A JSON option, like sqlitedict and diskcache offer, would allow safe use and readable data.
-3. **Table names go into SQL unescaped.** A table name taken from user input can break the query or inject SQL.
-4. **Missing open modes.** There's no `n` (start fresh) or `c` (create only if missing). Read-only mode depends on `sqlite_schema`, which needs SQLite 3.33 or later.
-5. **Slow bulk operations.** `clear()` and `update()` run one SQL statement per row. A single `DELETE` and batched inserts would be much faster.
-6. **The "Document Store" half of the README isn't built.** The JSON1 notes describe querying inside stored values, but values are stored as pickled, compressed blobs that SQLite can't look inside.
-7. **Cache features.** Expiry, size limits and eviction are only worth adding for use as a cache; otherwise diskcache already covers that.
+1. **Pickle-only storage.** Opening a database file someone else made runs whatever code they hid in it. A JSON option, like sqlitedict and diskcache offer, would allow safe use and readable data.
+2. **Table names go into SQL unescaped.** A table name taken from user input can break the query or inject SQL.
+3. **Missing open modes.** There's no `n` (start fresh) or `c` (create only if missing). Read-only mode depends on `sqlite_schema`, which needs SQLite 3.33 or later.
+4. **Slow bulk operations.** `clear()` and `update()` run one SQL statement per row. A single `DELETE` and batched inserts would be much faster.
+5. **The "Document Store" half of the README isn't built.** The JSON1 notes describe querying inside stored values, but values are stored as pickled, compressed blobs that SQLite can't look inside.
+6. **Cache features.** Expiry, size limits and eviction are only worth adding for use as a cache; otherwise diskcache already covers that.
 
 ## Roadmap
 
@@ -83,6 +82,6 @@ The minimum to make sqlite-store dependable:
 
 1. ~~Fix the packaging.~~ Done.
 2. ~~Turn on WAL mode, with a configurable wait and a rollback on failed writes.~~ Done.
-3. Add a test suite.
+3. ~~Add a test suite.~~ Done.
 
 After that, a JSON serializer option and a real document-query mode using JSON1 would set it apart from the alternatives.

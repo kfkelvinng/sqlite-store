@@ -1,0 +1,195 @@
+import bz2
+import multiprocessing
+import pickle
+import sqlite3
+import time
+
+import pytest
+
+import sqlite_shelve as ss
+
+
+@pytest.fixture
+def db(tmp_path):
+    return str(tmp_path / "store.db")
+
+
+@pytest.fixture
+def shelf():
+    with ss.Connection() as conn:
+        yield conn.shelve("t")
+
+
+# --- dict behaviour -----------------------------------------------------------
+
+def test_set_get_overwrite(shelf):
+    shelf["a"] = {"nested": [1, 2, 3]}
+    assert shelf["a"] == {"nested": [1, 2, 3]}
+    shelf["a"] = "replaced"
+    assert shelf["a"] == "replaced"
+    assert len(shelf) == 1
+
+
+def test_missing_key_raises_key_error(shelf):
+    with pytest.raises(KeyError):
+        shelf["missing"]
+
+
+def test_contains_len_and_iteration(shelf):
+    shelf["a"] = 1
+    shelf["b"] = 2
+    assert "a" in shelf and "zz" not in shelf
+    assert len(shelf) == 2
+    assert sorted(shelf) == ["a", "b"]
+    assert sorted(shelf.keys()) == ["a", "b"]
+    assert sorted(shelf.values()) == [1, 2]
+    assert dict(shelf.items()) == {"a": 1, "b": 2}
+    assert dict(shelf) == {"a": 1, "b": 2}
+
+
+def test_mutable_mapping_methods(shelf):
+    shelf["a"] = 1
+    assert shelf.get("a") == 1
+    assert shelf.get("zz", "default") == "default"
+    assert shelf.setdefault("b", 2) == 2
+    assert shelf.setdefault("b", 99) == 2
+    assert shelf.pop("b") == 2
+    assert shelf.pop("zz", None) is None
+    with pytest.raises(KeyError):
+        shelf.pop("zz")
+    shelf.update({"c": 3}, d=4)
+    assert dict(shelf) == {"a": 1, "c": 3, "d": 4}
+    key, value = shelf.popitem()
+    assert key not in shelf and len(shelf) == 2
+    remaining = next(iter(shelf))
+    del shelf[remaining]
+    assert remaining not in shelf and len(shelf) == 1
+    shelf.clear()
+    assert len(shelf) == 0
+
+
+def test_values_are_gzip_and_legacy_bz2_is_readable(shelf):
+    shelf["a"] = [1, 2]
+    blob, = shelf._conn.execute("SELECT DATA FROM t WHERE NAME='a'").fetchone()
+    assert blob[:2] == b"\x1f\x8b"
+    shelf._conn.execute("INSERT INTO t VALUES ('old', ?)", [bz2.compress(pickle.dumps("legacy"))])
+    assert shelf["old"] == "legacy"
+
+
+def test_shelves_in_one_file_are_separate():
+    with ss.Connection() as conn:
+        one, two = conn.shelve("one"), conn.shelve("two")
+        one["k"] = 1
+        two["k"] = 2
+        assert (one["k"], two["k"]) == (1, 2)
+        assert conn.shelve().table_name == "SHELVE"
+
+
+def test_table_info(shelf):
+    columns = [row[1] for row in shelf._conn_sh.table_info("t")]
+    assert columns == ["NAME", "DATA"]
+
+
+# --- persistence and modes ----------------------------------------------------
+
+def test_data_persists_after_close(db):
+    with ss.Connection(db) as conn:
+        conn.shelve("t")["a"] = 1
+    with ss.Connection(db) as conn:
+        assert conn.shelve("t")["a"] == 1
+
+
+def test_shelve_with_block_flushes(db):
+    conn = ss.Connection(db)
+    with conn.shelve("t") as shelf:
+        shelf["a"] = 1
+    assert not conn._conn.in_transaction
+    conn.close()
+
+
+def test_unflushed_writes_are_invisible_to_other_connections(db):
+    with ss.Connection(db) as a, ss.Connection(db) as b:
+        sa, sb = a.shelve("t"), b.shelve("t")
+        sa["a"] = 1
+        assert "a" not in sb
+        a.flush()
+        assert "a" in sb
+
+
+def test_read_only_mode(db):
+    with ss.Connection(db) as conn:
+        conn.shelve("t")["a"] = 1
+    with ss.Connection(db, mode="r") as ro:
+        shelf = ro.shelve("t", mode="r")
+        assert shelf["a"] == 1
+        with pytest.raises(sqlite3.OperationalError):
+            shelf["b"] = 2
+        with pytest.raises(AssertionError):
+            ro.shelve("missing", mode="r")
+
+
+def test_close_is_idempotent(db):
+    conn = ss.Connection(db)
+    conn.close()
+    conn.close()
+
+
+# --- concurrency --------------------------------------------------------------
+
+def test_file_databases_use_wal_by_default(db):
+    with ss.Connection(db) as conn:
+        assert conn._conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+
+
+def test_wal_can_be_turned_off(tmp_path):
+    with ss.Connection(str(tmp_path / "plain.db"), wal=False) as conn:
+        assert conn._conn.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+
+
+def test_blocked_writer_fails_cleanly_and_recovers(db):
+    with ss.Connection(db, timeout=0.2) as a, ss.Connection(db, timeout=0.2) as b:
+        sa, sb = a.shelve("t"), b.shelve("t")
+        sa["x"] = 1  # A now holds the write lock
+
+        started = time.monotonic()
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            sb["y"] = 2
+        assert time.monotonic() - started < 5
+        assert not b._conn.in_transaction  # failed transaction was rolled back
+
+        a.flush()  # used to fail with "database is locked"
+        assert sb["x"] == 1
+        sb["y"] = 2
+        b.flush()
+        assert sa["y"] == 2
+
+
+def test_acquire_claims_once_and_commits(db):
+    with ss.Connection(db) as a, ss.Connection(db) as b:
+        sa, sb = a.shelve("locks"), b.shelve("locks")
+        assert sa.acquire("job", "a") is True
+        assert sa.acquire("job", "other") is False
+        assert sa["job"] == "a"
+        assert not a._conn.in_transaction
+        assert sb["job"] == "a"  # visible to other connections without flush()
+        assert sb.acquire("job", "b") is False
+
+
+def _claim(path, worker, results):
+    with ss.Connection(path, timeout=30) as conn:
+        results.put((worker, conn.shelve("locks").acquire("job", worker)))
+
+
+def test_acquire_has_one_winner_across_processes(db):
+    ss.Connection(db).close()
+    results = multiprocessing.Queue()
+    workers = [multiprocessing.Process(target=_claim, args=(db, i, results)) for i in range(8)]
+    for p in workers:
+        p.start()
+    outcomes = [results.get(timeout=60) for _ in workers]
+    for p in workers:
+        p.join(timeout=60)
+    winners = [worker for worker, won in outcomes if won]
+    assert len(winners) == 1
+    with ss.Connection(db) as conn:
+        assert conn.shelve("locks")["job"] == winners[0]
