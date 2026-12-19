@@ -4,7 +4,7 @@
 
 ## Summary
 
-sqlite-store is the only library here that combines **typed shelves, several tables in one file, and built-in compression**. It falls behind in three areas: **safe use from several processes at once**, **packaging**, and **features like expiry, locking and querying values** that the stronger alternatives have.
+sqlite-store is the only library here that combines **typed shelves, several tables in one file, and built-in compression**. It still falls behind on **features like expiry, locking and querying values** that the stronger alternatives have. Two problems found while writing this, with writes from several processes and with packaging, have since been fixed.
 
 ## The libraries
 
@@ -28,19 +28,21 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 | Open modes `r` / `w` / `c` / `n` | Partial (`rw` or read-only) | ✅ | ✅ | ✅ | n/a |
 | Choose per-write or batched commits | Batched only | Per-write only | Per-write only | ✅ either | Per-write, plus `transact()` |
 | Safe with several threads | Shares one connection, no locking | ❌ | ❌ | ✅ (one background writer thread) | ✅ |
-| Safe with several processes | ❌ (see below) | ❌ | Basic | Basic | ✅ (designed for it) |
+| Safe with several processes | ✅ Basic (WAL mode, configurable wait) | ❌ | Basic | Basic | ✅ (designed for it) |
 | Atomic insert-if-absent | ✅ `acquire()` | ❌ | ❌ | ❌ | ✅ `add()` |
 | Atomic counters (`incr` / `decr`) | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Locks and semaphores across processes | ❌ (`acquire` is a partial one) | ❌ | ❌ | ❌ | ✅ `Lock`, `RLock`, `BoundedSemaphore` |
+| Locks and semaphores across processes | Partial (`acquire()` commits at once, so it works as a one-shot claim) | ❌ | ❌ | ❌ | ✅ `Lock`, `RLock`, `BoundedSemaphore` |
 | Expiry, size limits, LRU/LFU eviction | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Memoize decorator, queues, ordered index | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
 | Fast bulk `update` / `clear` | ❌ (one row at a time) | ✅ | ✅ | ✅ | ✅ |
 | Query by value (document store) | ❌ (README describes it, code doesn't) | ❌ | ❌ | ❌ | Tags only |
-| Tests | None | 49 | CPython's tests | ✅ | Extensive |
-| Package installs code | ❌ (see below) | ✅ | Built in | ✅ | ✅ |
+| Tests | 17 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
+| Package installs code | ✅ | ✅ | Built in | ✅ | ✅ |
 
-## Confirmed problems
+## Fixed problems
+
+Both problems below were confirmed, then fixed: the first by WAL mode, a configurable `timeout`, rolling back a failed first write, and `acquire()` committing at once; the second by `py_modules` and `python_requires=">=3.6"`.
 
 ### 1. Two writers can lock each other out
 
@@ -67,20 +69,19 @@ diskcache handles this with WAL mode, very short transactions and retries.
 
 ## Other gaps, most important first
 
-1. **Tests.** There are none.
-2. **Pickle-only storage.** Opening a database file someone else made runs whatever code they hid in it. A JSON option, like sqlitedict and diskcache offer, would allow safe use and readable data.
-3. **Table names go into SQL unescaped.** A table name taken from user input can break the query or inject SQL.
-4. **Missing open modes.** There's no `n` (start fresh) or `c` (create only if missing). Read-only mode depends on `sqlite_schema`, which needs SQLite 3.33 or later.
-5. **Slow bulk operations.** `clear()` and `update()` run one SQL statement per row. A single `DELETE` and batched inserts would be much faster.
-6. **The "Document Store" half of the README isn't built.** The JSON1 notes describe querying inside stored values, but values are stored as pickled, compressed blobs that SQLite can't look inside.
-7. **Cache features.** Expiry, size limits and eviction are only worth adding for use as a cache; otherwise diskcache already covers that.
+1. **Pickle-only storage.** Opening a database file someone else made runs whatever code they hid in it. A JSON option, like sqlitedict and diskcache offer, would allow safe use and readable data.
+2. **Table names go into SQL unescaped.** A table name taken from user input can break the query or inject SQL.
+3. **Missing open modes.** There's no `n` (start fresh) or `c` (create only if missing). Read-only mode depends on `sqlite_schema`, which needs SQLite 3.33 or later.
+4. **Slow bulk operations.** `clear()` and `update()` run one SQL statement per row. A single `DELETE` and batched inserts would be much faster.
+5. **The "Document Store" half of the README isn't built.** The JSON1 notes describe querying inside stored values, but values are stored as pickled, compressed blobs that SQLite can't look inside.
+6. **Cache features.** Expiry, size limits and eviction are only worth adding for use as a cache; otherwise diskcache already covers that.
 
 ## Roadmap
 
 The minimum to make sqlite-store dependable:
 
-1. Fix the packaging (`py_modules=["sqlite_shelve"]`, `python_requires=">=3.6"`).
-2. Turn on WAL mode, with a configurable wait and a rollback on failed writes.
-3. Add a test suite.
+1. ~~Fix the packaging.~~ Done.
+2. ~~Turn on WAL mode, with a configurable wait and a rollback on failed writes.~~ Done.
+3. ~~Add a test suite.~~ Done.
 
 After that, a JSON serializer option and a real document-query mode using JSON1 would set it apart from the alternatives.
