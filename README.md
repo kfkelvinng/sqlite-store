@@ -95,7 +95,7 @@ with Connection("store.db") as conn:
     # prices["pear"] = "cheap"  # a type checker flags this: a str isn't a float
 ```
 
-The hint is only for type checkers: at runtime, any pickle-able value is stored. For now, type checkers see the hints only when `sqlite_shelve.py` is part of your project. The PyPI package doesn't yet mark itself as typed, so mypy skips it with an `import-untyped` error, and `prices["apple"]` is `Any`.
+The hint is only for type checkers: at runtime, any pickle-able value is stored. Releases up to 0.2.2 don't mark themselves as typed, so mypy skips them with an `import-untyped` error; upgrade to get the hints.
 
 **Only open files you trust.** Shelve values are unpickled when they're read, and unpickling data from an untrusted source can run arbitrary code, as with Python's own `shelve` and `pickle`. Document shelves and tables store JSON and plain SQL values, and never unpickle.
 
