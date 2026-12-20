@@ -12,6 +12,11 @@ jobs:
   pypi:
     name: upload release to PyPI
     runs-on: ubuntu-latest
+    # Shows each publish on the repo's pypi deployments page. Add protection rules
+    # to the environment (Settings > Environments) to approve uploads by hand.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/sqlite-store/${{ github.ref_name }}
     permissions:
       contents: read
       id-token: write  # lets pypa/gh-action-pypi-publish sign in to PyPI without a password
