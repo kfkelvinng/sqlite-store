@@ -37,8 +37,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 | Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
 | Fast bulk `update` / `clear` | ❌ (one row at a time) | ✅ | ✅ | ✅ | ✅ |
 | Query by value | ✅ `table()`: comparisons, `&` `\|` `~`, arithmetic, ranges ([table.md](doc/table.md)); `documents().find()`: equality on JSON fields ([json.md](doc/json.md)) | ❌ | ❌ | ❌ | Tags only |
-| Tests | 170 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
-| Package installs code | ✅ | ✅ | Built in | ✅ | ✅ |
+| Tests | ✅ pytest, CI on Linux and Windows | 49 | CPython's tests | ✅ | Extensive |
 
 ## Side by side with Yelp's sqlite3dbm
 
@@ -57,7 +56,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 | Dict API | Full `MutableMapping`: `[]`, `del`, `in`, `len`, iteration, `get`, `pop`, `popitem`, `setdefault`, `update`, `clear`, `keys` / `values` / `items` | The same, plus `has_key` |
 | Extras | `acquire()`: atomic insert-if-absent, usable as a simple lock | `get_many()` / `select()`: batched key lookups |
 | Threads | One connection can be shared across threads (`check_same_thread=False`) | Documented as not thread-safe |
-| Tests / docs | 170 tests, CI on Linux and Windows; README and docs | 49 tests, Sphinx docs |
+| Tests / docs | pytest suite, CI on Linux and Windows; README and docs | 49 tests, Sphinx docs |
 
 ## Fixed problems
 
