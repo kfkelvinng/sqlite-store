@@ -2,7 +2,7 @@
 
 [![PyPI](https://img.shields.io/pypi/v/sqlite-store)](https://pypi.org/project/sqlite-store/)
 [![Python](https://img.shields.io/pypi/pyversions/sqlite-store)](https://pypi.org/project/sqlite-store/)
-![Tests](https://github.com/kfkelvinng/sqlite-store/actions/workflows/tests.yml/badge.svg)
+[![Tests](https://github.com/kfkelvinng/sqlite-store/actions/workflows/tests.yml/badge.svg)](https://github.com/kfkelvinng/sqlite-store/actions/workflows/tests.yml)
 
 ![Your Python code stores objects with conn.shelve(), JSON documents with conn.documents() and rows with conn.table(), all in one compressed SQLite file](doc/overview.svg)
 
@@ -10,8 +10,8 @@
 - **A drop-in dict:** `[]`, `in`, `len`, `get`, `update`, iteration, and `SqliteShelve[T]` type hints.
 - **Compressed on disk:** every value is pickled, then gzip-compressed. In a test with segmentation masks and HTML pages, the file was 56x smaller than Python's `shelve`.
 - **Anything pickle can store:** NumPy arrays, PyTorch tensors, dataclasses, datetimes, sets and bytes.
-- **Crash-safe and resumable:** every `flush()` is on disk, so a rerun skips finished work ([example](doc/shelve_cache.md)).
-- **Many shelves in one file:** several processes can share it, and `acquire()` lets exactly one of them claim a key.
+- **Resumable:** whatever you `flush()` survives a crash, so a rerun skips finished work ([example](doc/shelve_cache.md)).
+- **Many shelves in one file:** several processes can share it, and `acquire()` lets exactly one of them claim a key ([example](doc/acquire.md)).
 - **JSON documents:** look values up by field with `find()`, with indexes when SQLite supports JSON.
 - **Tables without a schema:** rows of columns queried NumPy-style, like `t[(t.x > t.y) & (t.x > 3)]`, run as SQL; `explain()` shows the SQL and whether an index is used.
 
@@ -21,7 +21,13 @@
 pip install sqlite-store
 ```
 
-Then `from sqlite_shelve import Connection`. It needs only Python's standard library. To get the latest code from GitHub, `pip install git+https://github.com/kfkelvinng/sqlite-store`, or drop `sqlite_shelve.py` into your project.
+The package is `sqlite-store`, but the module you import is `sqlite_shelve`:
+
+```python
+from sqlite_shelve import Connection
+```
+
+It needs Python 3.9 or later and only the standard library. Its SQLite needs to be 3.24 or later for `acquire()`, and 3.33 or later to open stores read-only; check with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`. To get the latest code from GitHub, `pip install git+https://github.com/kfkelvinng/sqlite-store`, or drop `sqlite_shelve.py` into your project.
 
 ## Usage
 
@@ -69,6 +75,26 @@ The test data is synthetic; real data usually compresses less, and data that's a
 **Only open files you trust.** Shelve values are unpickled when they're read, and unpickling data from an untrusted source can run arbitrary code, as with Python's own `shelve` and `pickle`. Document shelves and tables store JSON and plain SQL values, and never unpickle.
 
 **Caching example:** [shelve_cache.md](doc/shelve_cache.md) caches the preprocessing in a PyTorch `Dataset` and resumes after a crash.
+
+### Share work between processes
+
+`acquire(key, value)` stores the value only if the key isn't there yet, and saves at once. It returns `True` for exactly one caller, even across processes, so workers can claim jobs from a shared file and skip the ones already taken.
+
+```python
+from sqlite_shelve import Connection
+
+# Two connections to one file, as two worker processes would have
+with Connection("store.db") as a, Connection("store.db") as b:
+    claims_a, claims_b = a.shelve("claims"), b.shelve("claims")
+
+    print(claims_a.acquire("job-1", "worker A"))  # True: A claimed job-1, saved at once
+    print(claims_b.acquire("job-1", "worker B"))  # False: already claimed, so B skips it
+    print(claims_b["job-1"])                      # worker A: B sees A's claim at once
+
+    del claims_a["job-1"]  # release the claim, so the job can be claimed again
+```
+
+More in [acquire.md](doc/acquire.md): four worker processes sharing a job list, and what happens when a worker crashes.
 
 ### Query JSON documents
 
@@ -176,7 +202,7 @@ How sqlite-store compares with Yelp's sqlite3dbm, Python's `dbm.sqlite3`, sqlite
 | Pluggable serializer (JSON etc., not just pickle) | ❌ | ❌ | ❌ | ✅ | ✅ |
 | Open modes `r` / `w` / `c` / `n` | Partial (`rw` or read-only) | ✅ | ✅ | ✅ | n/a |
 | Choose per-write or batched commits | Batched only | Per-write only | Per-write only | ✅ either | Per-write, plus `transact()` |
-| Safe with several threads | Shares one connection, no locking | ❌ | ❌ | ✅ (one background writer thread) | ✅ |
+| Safe with several threads | ❌ (one connection per thread) | ❌ | ❌ | ✅ (one background writer thread) | ✅ |
 | Safe with several processes | ✅ Basic (WAL mode, configurable wait) | ❌ | Basic | Basic | ✅ (designed for it) |
 | Atomic insert-if-absent | ✅ `acquire()` | ❌ | ❌ | ❌ | ✅ `add()` |
 | Atomic counters (`incr` / `decr`) | ❌ | ❌ | ❌ | ❌ | ✅ |
@@ -186,7 +212,7 @@ How sqlite-store compares with Yelp's sqlite3dbm, Python's `dbm.sqlite3`, sqlite
 | Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
 | Fast bulk `update` / `clear` | ❌ (one row at a time) | ✅ | ✅ | ✅ | ✅ |
 | Query by value | ✅ `table()`: comparisons, `&` `\|` `~`, arithmetic, ranges ([table.md](doc/table.md)); `documents().find()`: equality on JSON fields ([json.md](doc/json.md)) | ❌ | ❌ | ❌ | Tags only |
-| Tests | ✅ pytest, CI on Linux and Windows | 49 | CPython's tests | ✅ | Extensive |
+| Tests | ✅ pytest, CI on Linux and Windows | ✅ 49 tests | ✅ CPython's tests | ✅ | ✅ extensive |
 
 [Read more in COMPARISON.md](COMPARISON.md): what each library is, a detailed side-by-side with Yelp's sqlite3dbm, fixed problems, known gaps and the roadmap.
 
