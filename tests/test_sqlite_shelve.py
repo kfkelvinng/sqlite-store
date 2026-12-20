@@ -224,3 +224,40 @@ def test_del_missing_key_does_not_hold_the_write_lock(db):
         assert not a._conn.in_transaction
         sb["x"] = 1  # would raise "database is locked" if A still held the lock
         b.flush()
+
+
+@pytest.mark.parametrize("kind, default", [("shelve", "SHELVE"), ("documents", "DOCUMENTS"), ("table", "ROWS")])
+def test_read_only_open_without_a_name_uses_the_default_table(tmp_path, kind, default):
+    db = str(tmp_path / "store.db")
+    with ss.Connection(db) as conn:
+        store = getattr(conn, kind)()
+        if kind == "table":
+            store.append({"x": 1})
+        else:
+            store["k"] = {"v": 1}
+    with ss.Connection(db, mode="r") as ro:
+        store = getattr(ro, kind)(mode="r")
+        assert store.table_name == default
+        assert len(store) == 1
+
+
+@pytest.mark.parametrize("kind", ["shelve", "documents", "table"])
+def test_read_only_open_of_a_missing_table_says_which(tmp_path, kind):
+    db = str(tmp_path / "store.db")
+    with ss.Connection(db) as conn:
+        conn.shelve("other")["k"] = 1
+    with ss.Connection(db, mode="r") as ro:
+        with pytest.raises(AssertionError, match="no table .* mode='r'"):
+            getattr(ro, kind)(mode="r")  # default table was never created
+        with pytest.raises(AssertionError, match="'missing'"):
+            getattr(ro, kind)("missing", mode="r")
+
+
+def test_read_only_open_does_not_mistake_an_index_for_a_table(tmp_path):
+    db = str(tmp_path / "store.db")
+    with ss.Connection(db) as conn:
+        name = conn.table("points").create_index("x")
+    with ss.Connection(db, mode="r") as ro:
+        ro.table("points", mode="r")
+        with pytest.raises(AssertionError):
+            ro.table(name, mode="r")
