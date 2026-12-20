@@ -38,8 +38,6 @@ def worker(name):
 
 
 if __name__ == "__main__":  # needed where processes start by "spawn", as on Windows and macOS
-    Connection("jobs.db").close()  # create the file before the workers start, so they don't race to set it up
-
     workers = [Process(target=worker, args=(f"worker-{i}",)) for i in range(4)]
     for p in workers:
         p.start()
