@@ -1,6 +1,6 @@
 name: Deploy to PyPI
 
-# Push a tag such as v0.2.0, matching __version__ in sqlite_shelve.py, to publish.
+# Push a tag such as v0.2.0, matching __version__ in sqlite_shelve/__init__.py, to publish.
 # PyPI trusts this file by name (trusted publishing), so keep it called workflow.yml.
 
 on:
@@ -39,14 +39,16 @@ jobs:
         run: |
           python - <<'EOF'
           import os, re, sys, zipfile, glob
-          version = re.search(r'^__version__ = "([^"]+)"', open("sqlite_shelve.py", encoding="utf-8").read(), re.M)[1]
+          version = re.search(r'^__version__ = "([^"]+)"', open("sqlite_shelve/__init__.py", encoding="utf-8").read(), re.M)[1]
           tag = os.environ["GITHUB_REF_NAME"]
           if tag != f"v{version}":
-              sys.exit(f"::error::Tag {tag} doesn't match __version__ {version} in sqlite_shelve.py")
+              sys.exit(f"::error::Tag {tag} doesn't match __version__ {version} in sqlite_shelve/__init__.py")
           wheel, = glob.glob("dist/*.whl")
-          if "sqlite_shelve.py" not in zipfile.ZipFile(wheel).namelist():
-              sys.exit(f"::error::{wheel} has no sqlite_shelve.py")
-          print(f"{wheel} has sqlite_shelve.py {version}")
+          names = zipfile.ZipFile(wheel).namelist()
+          for name in ("sqlite_shelve/__init__.py", "sqlite_shelve/py.typed"):
+              if name not in names:
+                  sys.exit(f"::error::{wheel} has no {name}")
+          print(f"{wheel} has sqlite_shelve {version}, typed")
           EOF
           python -m twine check --strict dist/*
 

@@ -50,5 +50,7 @@ jobs:
           python -m pip install build
           python -m build
 
-      - name: Check the wheel contains the module
-        run: unzip -l dist/*.whl | grep -q "sqlite_shelve.py"
+      - name: Check the wheel contains the package and its py.typed marker
+        run: |
+          unzip -l dist/*.whl | grep -q "sqlite_shelve/__init__.py"
+          unzip -l dist/*.whl | grep -q "sqlite_shelve/py.typed"
