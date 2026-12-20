@@ -1,15 +1,16 @@
 # sqlite-store
 
 [![PyPI](https://img.shields.io/pypi/v/sqlite-store)](https://pypi.org/project/sqlite-store/)
+[![Python](https://img.shields.io/pypi/pyversions/sqlite-store)](https://pypi.org/project/sqlite-store/)
 ![Tests](https://github.com/kfkelvinng/sqlite-store/actions/workflows/tests.yml/badge.svg)
 
 ![Your Python code stores objects with conn.shelve(), JSON documents with conn.documents() and rows with conn.table(), all in one compressed SQLite file](doc/overview.svg)
 
-**A Python dict that lives in a compressed SQLite file.** Store any pickle-able object, pick up where you left off after a crash, and query JSON documents. One file, no dependencies. Comes with:
+**A Python dict that lives in a compressed SQLite file, plus JSON documents and tables you can query.** Store any pickle-able object, resume long jobs after a crash, look documents up by field, and filter rows NumPy-style in SQL. One file, standard library only. Comes with:
 - **A drop-in dict:** `[]`, `in`, `len`, `get`, `update`, iteration, and `SqliteShelve[T]` type hints.
 - **Compressed on disk:** every value is pickled, then gzip-compressed. In a test with segmentation masks and HTML pages, the file was 56x smaller than Python's `shelve`.
 - **Anything pickle can store:** NumPy arrays, PyTorch tensors, dataclasses, datetimes, sets and bytes.
-- **Crash-safe and resumable:** every `flush()` is on disk, so a rerun skips finished work.
+- **Crash-safe and resumable:** every `flush()` is on disk, so a rerun skips finished work ([example](doc/shelve_cache.md)).
 - **Many shelves in one file:** several processes can share it, and `acquire()` lets exactly one of them claim a key.
 - **JSON documents:** look values up by field with `find()`, with indexes when SQLite supports JSON.
 - **Tables without a schema:** rows of columns queried NumPy-style, like `t[(t.x > t.y) & (t.x > 3)]`, run as SQL; `explain()` shows the SQL and whether an index is used.
@@ -65,64 +66,9 @@ with Connection("store.db") as conn:  # open: one SQLite file, no suffixes added
 
 The test data is synthetic; real data usually compresses less, and data that's already compressed (JPEG, PNG bytes) barely shrinks. Python's `shelve` also has a `writeback=True` mode; sqlite-store doesn't, so reassign a value after changing it, as above.
 
-See [shelve_cache.md](doc/shelve_cache.md) on how shelve is used in caching and resume in preprocessing PyTorch Dataset.
+**Only open files you trust.** Shelve values are unpickled when they're read, and unpickling data from an untrusted source can run arbitrary code, as with Python's own `shelve` and `pickle`. Document shelves and tables store JSON and plain SQL values, and never unpickle.
 
-### Query tables
-
-Tables store rows of named columns, and you query them with NumPy-style expressions that run as SQL. There's no schema to declare: a column appears the first time a row uses it.
-
-```python
-from sqlite_shelve import Connection
-
-with Connection("store.db") as conn:
-    t = conn.table("points")  # no schema: a column appears the first time a row uses it
-    t.extend([{"x": 5, "y": 2}, {"x": 1, "y": 9}, {"x": 7, "label": "a"}])
-
-    print(list(t[(t.x > t.y) & (t.x > 3)]))        # [{'id': 1, 'x': 5, 'y': 2, 'label': None}]
-    print(len(t[t.label.isnull()]))                # 2
-    print([row["x"] for row in t[t.x.between(2, 8)]])  # [5, 7]
-    print(t.max("x"), t[t.x > 3].mean("x"))         # 7 6.0, each one SQL query
-
-    t[t.x > 4] = {"checked": True}  # update the matching rows, adding a "checked" column
-    del t[t.y > 8]                  # delete the matching rows
-    t.create_index("x")             # queries on x can use the index; explain() shows if they do
-    print(t.columns, len(t))        # ['x', 'y', 'label', 'checked'] 2
-```
-
-Wrap each comparison in parentheses and combine them with `&`, `|` and `~`, as in NumPy and pandas. More in [table.md](doc/table.md): every operation, how missing values behave, and indexes.
-
-### See the SQL behind a query
-
-`explain()` shows the SQL a query runs and whether SQLite uses an index, without running it. `conn.trace()` records every statement a block of code runs, and logs them with Python's `logging`.
-
-```python
-import logging
-from sqlite_shelve import Connection
-
-with Connection() as conn:  # in memory, so each run starts empty
-    t = conn.table("points")
-    t.extend([{"x": i % 10, "y": i % 7} for i in range(1000)])
-    sel = t[(t.x > t.y) & (t.x == 4)]
-
-    print(sel.explain())  # the SQL and SQLite's plan, without running the query
-    # SELECT "id", "x", "y" FROM "points" WHERE (("x" > "y") AND ("x" = 4)) ORDER BY "id"
-    #   SCAN points
-    t.create_index("x")
-    print(sel.explain().plan)  # ['SEARCH points USING INDEX points__x (x=?)']
-
-    with conn.trace() as statements:  # record every statement the block runs
-        rows = list(sel)
-        t[t.x == 9] = {"flag": True}
-    print(statements.sql[-1])  # UPDATE "points" SET "flag" = 1 WHERE ("x" = 9)
-
-    logging.basicConfig(level=logging.DEBUG)  # trace() also logs each statement here
-    with conn.trace(explain=True) as statements:  # and adds each query's plan when it ends
-        del t[t.y == 0]
-    print(statements[-1].plan)  # ['SCAN points']
-```
-
-More in [table.md](doc/table.md#seeing-the-sql-that-runs).
-
+**Caching example:** [shelve_cache.md](doc/shelve_cache.md) caches the preprocessing in a PyTorch `Dataset` and resumes after a crash.
 
 ### Query JSON documents
 
@@ -148,6 +94,74 @@ with Connection("store.db") as conn:
 
 More in [json.md](doc/json.md): every supported operation, indexes, and how it works without JSON support.
 
+### Query tables
+
+Tables store rows of named columns, and you query them with NumPy-style expressions that run as SQL. There's no schema to declare: a column appears the first time a row uses it.
+
+```python
+from sqlite_shelve import Connection
+
+with Connection() as conn:  # in memory, so each run starts empty
+    t = conn.table("points")  # no schema: a column appears the first time a row uses it
+    t.extend([{"x": 5, "y": 2}, {"x": 1, "y": 9}, {"x": 7, "label": "a"}])
+
+    print(list(t[(t.x > t.y) & (t.x > 3)]))        # [{'id': 1, 'x': 5, 'y': 2, 'label': None}]
+    print(len(t[t.label.isnull()]))                # 2
+    print([row["x"] for row in t[t.x.between(2, 8)]])  # [5, 7]
+    print(t.max("x"), t[t.x > 3].mean("x"))         # 7 6.0, each one SQL query
+
+    t[t.x > 4] = {"checked": True}  # update the matching rows, adding a "checked" column
+    del t[t.y > 8]                  # delete the matching rows
+    t.create_index("x")             # queries on x can use the index; explain() shows if they do
+    print(t.columns, len(t))        # ['x', 'y', 'label', 'checked'] 2
+```
+
+Wrap each comparison in parentheses and combine them with `&`, `|` and `~`, as in NumPy and pandas. More in [table.md](doc/table.md): every operation, how missing values behave, and indexes.
+
+### See the SQL behind a query
+
+`explain()` shows the SQL a query runs and whether SQLite uses an index, without running it. `conn.trace()` records every statement a block of code runs.
+
+```python
+from sqlite_shelve import Connection
+
+with Connection() as conn:
+    t = conn.table("points")
+    t.extend([{"x": i % 10, "y": i % 7} for i in range(1000)])
+    t.create_index("x")
+
+    print(t[t.x == 4].explain())  # the SQL and SQLite's plan, without running the query
+    # SELECT "id", "x", "y" FROM "points" WHERE ("x" = 4) ORDER BY "id"
+    #   SEARCH points USING INDEX points__x (x=?)
+
+    with conn.trace() as statements:  # record every statement the block runs
+        t[t.x == 9] = {"flag": True}
+    print(statements.sql[-1])  # UPDATE "points" SET "flag" = 1 WHERE ("x" = 9)
+```
+
+`trace()` also logs each statement with Python's `logging`, and `trace(explain=True)` adds each query's plan. More in [table.md](doc/table.md#seeing-the-sql-that-runs).
+
+## Connection options
+
+| `Connection(...)` | Default | What it does |
+|---|---|---|
+| `path_str` | `":memory:"` | The database file, created if it doesn't exist. Without one, the store lives in memory and is gone when closed. |
+| `mode` | `"rw"` | `"r"` opens an existing file read-only; writes then raise `sqlite3.OperationalError`. |
+| `timeout` | `5.0` | Seconds to wait for another connection's write lock before raising `sqlite3.OperationalError("database is locked")`. |
+| `wal` | `True` | Puts file databases in write-ahead-log mode, so readers never block a writer's commit. The setting is stored in the file. Use `False` on network drives, where WAL doesn't work. |
+| `sql_json` | `None` | For document shelves: `None` uses SQLite's JSON functions when it has them, `False` always filters in Python, and `True` requires them. |
+| `log_sql` | `False` | Logs every statement to the `sqlite_shelve` logger at `DEBUG` level. |
+
+Writes are saved by `conn.flush()`, `conn.close()` or the end of a `with` block.
+
+## Limitations
+
+- **Writes are saved in batches.** Nothing is on disk until `flush()` (or `acquire()`, which saves at once), so a crash loses the writes since the last one. There's no per-write commit option.
+- **No `writeback`.** Change a value, then assign it back, as in the shelve example.
+- **One connection per thread.** A `Connection` has no locking of its own, so don't use one from several threads at once. Separate connections and processes can share a file.
+- **Not a cache manager.** There's no expiry, size limit or eviction; [diskcache](https://github.com/grantjenks/python-diskcache) has those.
+- **Tables hold plain values:** `int`, `float`, `str`, `bytes`, `bool` and `None`. Put other objects in a shelve.
+- **Bulk writes go one row at a time.** `update()`, `extend()` and `clear()` don't batch their SQL.
 
 ## Comparison
 
@@ -172,7 +186,10 @@ How sqlite-store compares with Yelp's sqlite3dbm, Python's `dbm.sqlite3`, sqlite
 | Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
 | Fast bulk `update` / `clear` | ❌ (one row at a time) | ✅ | ✅ | ✅ | ✅ |
 | Query by value | ✅ `table()`: comparisons, `&` `\|` `~`, arithmetic, ranges ([table.md](doc/table.md)); `documents().find()`: equality on JSON fields ([json.md](doc/json.md)) | ❌ | ❌ | ❌ | Tags only |
-| Tests | 170 (pytest, CI on Linux and Windows) | 49 | CPython's tests | ✅ | Extensive |
-| Package installs code | ✅ | ✅ | Built in | ✅ | ✅ |
+| Tests | ✅ pytest, CI on Linux and Windows | 49 | CPython's tests | ✅ | Extensive |
 
 [Read more in COMPARISON.md](COMPARISON.md): what each library is, a detailed side-by-side with Yelp's sqlite3dbm, fixed problems, known gaps and the roadmap.
+
+## License
+
+Apache-2.0; see [LICENSE](LICENSE). Release notes are on the [Releases page](https://github.com/kfkelvinng/sqlite-store/releases).

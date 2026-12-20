@@ -7,7 +7,7 @@
 ```python
 from sqlite_shelve import Connection
 
-with Connection("store.db") as conn:
+with Connection() as conn:  # in memory, so each run starts empty
     t = conn.table("points")  # no schema: a column appears the first time a row uses it
     t.extend([{"x": 5, "y": 2}, {"x": 1, "y": 9}, {"x": 7, "label": "a"}])
 
