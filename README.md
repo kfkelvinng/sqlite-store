@@ -174,7 +174,7 @@ with Connection() as conn:
 | `path_str` | `":memory:"` | The database file, created if it doesn't exist. Without one, the store lives in memory and is gone when closed. |
 | `mode` | `"rw"` | `"r"` opens an existing file read-only; writes then raise `sqlite3.OperationalError`. |
 | `timeout` | `5.0` | Seconds to wait for another connection's write lock before raising `sqlite3.OperationalError("database is locked")`. |
-| `wal` | `True` | Puts file databases in write-ahead-log mode, so readers never block a writer's commit. The setting is stored in the file. Use `False` on network drives, where WAL doesn't work. |
+| `wal` | `True` | Puts file databases in write-ahead-log mode, so readers never block a writer's commit. The setting is stored in the file. Use `False` on network drives, where WAL doesn't work. Why and how: [WAL.md](doc/WAL.md). |
 | `sql_json` | `None` | For document shelves: `None` uses SQLite's JSON functions when it has them, `False` always filters in Python, and `True` requires them. |
 | `log_sql` | `False` | Logs every statement to the `sqlite_shelve` logger at `DEBUG` level. |
 
