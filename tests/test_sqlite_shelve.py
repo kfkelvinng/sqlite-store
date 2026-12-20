@@ -2,6 +2,7 @@ import bz2
 import multiprocessing
 import pickle
 import sqlite3
+import threading
 import time
 
 import pytest
@@ -144,6 +145,73 @@ def test_file_databases_use_wal_by_default(db):
 def test_wal_can_be_turned_off(tmp_path):
     with ss.Connection(str(tmp_path / "plain.db"), wal=False) as conn:
         assert conn._conn.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+
+
+def test_opening_waits_for_a_writer_before_switching_to_wal(db):
+    # A rollback-journal writer holds the write lock. Switching the file to WAL
+    # needs that lock, and SQLite reports busy at once there instead of waiting
+    # out the timeout, so opening must wait for the writer itself.
+    other = sqlite3.connect(db, isolation_level=None, check_same_thread=False)
+    other.execute("BEGIN IMMEDIATE")
+    other.execute("CREATE TABLE t (x)")
+    release = threading.Timer(0.3, other.execute, args=("COMMIT",))
+    release.start()
+    try:
+        with ss.Connection(db, timeout=5) as conn:
+            assert conn._conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    finally:
+        release.join()
+        other.close()
+
+
+def test_opening_still_gives_up_after_timeout(db):
+    other = sqlite3.connect(db, isolation_level=None, check_same_thread=False)
+    other.execute("BEGIN IMMEDIATE")
+    other.execute("CREATE TABLE t (x)")
+    try:
+        started = time.monotonic()
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            ss.Connection(db, timeout=0.3)
+        assert 0.2 < time.monotonic() - started < 3
+    finally:
+        other.close()
+
+
+def _open_and_write(path, worker, ready, go, results):
+    ready.put(worker)
+    go.wait()
+    try:
+        with ss.Connection(path) as conn:
+            claims = conn.shelve("claims")
+            for job in range(5):
+                claims.acquire(f"job-{job}", worker)
+                conn.flush()
+        results.put((worker, None))
+    except Exception as e:
+        results.put((worker, repr(e)))
+
+
+def test_many_processes_can_open_one_new_file_at_once(tmp_path):
+    # Each round starts all workers at the same moment on a file that doesn't
+    # exist yet, so they race to create it and switch it to WAL.
+    workers, rounds = 8, 6
+    for round_ in range(rounds):
+        path = str(tmp_path / f"new-{round_}.db")
+        ready, go, results = multiprocessing.Queue(), multiprocessing.Event(), multiprocessing.Queue()
+        procs = [multiprocessing.Process(target=_open_and_write, args=(path, i, ready, go, results))
+                 for i in range(workers)]
+        for p in procs:
+            p.start()
+        for _ in procs:
+            ready.get(timeout=60)
+        go.set()
+        outcomes = [results.get(timeout=60) for _ in procs]
+        for p in procs:
+            p.join(timeout=60)
+        errors = [f"worker {w}: {e}" for w, e in outcomes if e]
+        assert not errors, f"round {round_}: {errors}"
+        with ss.Connection(path) as conn:
+            assert len(conn.shelve("claims")) == 5
 
 
 def test_blocked_writer_fails_cleanly_and_recovers(db):

@@ -6,6 +6,7 @@ import gzip
 import json
 import logging
 import re
+import time
 
 import sqlite3
 
@@ -126,7 +127,7 @@ class Connection:
         else:
             self._conn = sqlite3.Connection(path_str, timeout=timeout, check_same_thread=False)
             if wal and path_str != ":memory:":
-                self._conn.execute("PRAGMA journal_mode=WAL")
+                self._switch_to_wal(timeout)
         self._update_trace_callback()
         if sql_json is None:
             self._sql_json = self.sqlite_has_json()
@@ -134,6 +135,31 @@ class Connection:
             raise JsonUnavailableError(
                 f"sql_json=True, but SQLite {sqlite3.sqlite_version} in this Python has no JSON functions. "
                 "Use SQLite 3.38+ (or a build with JSON1), or pass sql_json=None to filter in Python instead.")
+
+    def _switch_to_wal(self, timeout: float):
+        """Put the file in WAL mode, waiting up to timeout seconds for other writers.
+
+        Switching from a rollback journal to WAL rewrites the file header, so it
+        needs the write lock. SQLite asks for that lock while already holding a
+        read lock, and in that case it reports SQLITE_BUSY at once instead of
+        calling the busy handler (waiting could deadlock with another reader that
+        wants to write). So the connection's timeout doesn't cover the switch, and
+        several processes opening a new file together can fail here with
+        "database is locked". Retry with a short backoff until timeout runs out.
+        """
+        deadline = time.monotonic() + timeout
+        delay = 0.001
+        while True:
+            try:
+                if self._conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal":
+                    return  # already switched, by this or another connection
+                self._conn.execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError as e:
+                if "database is locked" not in str(e) or time.monotonic() + delay > deadline:
+                    raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.05)
 
     def sqlite_has_json(self) -> bool:
         """True if this SQLite has JSON functions (built in since 3.38, optional before)."""
