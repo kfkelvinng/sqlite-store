@@ -11,9 +11,20 @@
 - **Compressed on disk:** every value is pickled, then gzip-compressed. In a test with segmentation masks and HTML pages, the file was 56x smaller than Python's `shelve`.
 - **Anything pickle can store:** NumPy arrays, PyTorch tensors, dataclasses, datetimes, sets and bytes.
 - **Resumable:** whatever you `flush()` survives a crash, so a rerun skips finished work ([example](doc/shelve_cache.md)).
-- **Many shelves in one file:** several processes can share it, and `acquire()` lets exactly one of them claim a key ([example](doc/acquire.md)).
+- **Many shelves in one file:** keep several named shelves, document shelves and tables side by side.
+- **Shared between processes:** several processes on one machine can use the file at once, and `acquire()` lets exactly one of them claim a key ([example](doc/acquire.md)).
 - **JSON documents:** look values up by field with `find()`, with indexes when SQLite supports JSON.
 - **Tables without a schema:** rows of columns queried NumPy-style, like `t[(t.x > t.y) & (t.x > 3)]`, run as SQL; `explain()` shows the SQL and whether an index is used.
+
+```python
+from sqlite_shelve import Connection
+
+with Connection("store.db") as conn:
+    conn.shelve()["answer"] = {"value": 42}  # pickled, compressed, saved when the block ends
+
+with Connection("store.db") as conn:
+    print(conn.shelve()["answer"])            # {'value': 42}, read back from the file
+```
 
 ## Install
 
@@ -71,6 +82,20 @@ with Connection("store.db") as conn:  # open: one SQLite file, no suffixes added
 | sqlite-store (1 file) | 0.51 MB, **56x smaller** |
 
 The test data is synthetic; real data usually compresses less, and data that's already compressed (JPEG, PNG bytes) barely shrinks. Python's `shelve` also has a `writeback=True` mode; sqlite-store doesn't, so reassign a value after changing it, as above.
+
+**Type hints.** Annotate a shelve with its value type, and type checkers such as mypy check what you store and read:
+
+```python
+from sqlite_shelve import Connection, SqliteShelve
+
+with Connection("store.db") as conn:
+    prices: SqliteShelve[float] = conn.shelve("prices")
+    prices["apple"] = 1.25
+    print(prices["apple"] * 2)  # 2.5; a type checker knows prices["apple"] is a float
+    # prices["pear"] = "cheap"  # a type checker flags this: a str isn't a float
+```
+
+The hint is only for type checkers: at runtime, any pickle-able value is stored. For now, type checkers see the hints only when `sqlite_shelve.py` is part of your project. The PyPI package doesn't yet mark itself as typed, so mypy skips it with an `import-untyped` error, and `prices["apple"]` is `Any`.
 
 **Only open files you trust.** Shelve values are unpickled when they're read, and unpickling data from an untrusted source can run arbitrary code, as with Python's own `shelve` and `pickle`. Document shelves and tables store JSON and plain SQL values, and never unpickle.
 
@@ -184,6 +209,8 @@ Writes are saved by `conn.flush()`, `conn.close()` or the end of a `with` block.
 
 - **Writes are saved in batches.** Nothing is on disk until `flush()` (or `acquire()`, which saves at once), so a crash loses the writes since the last one. There's no per-write commit option.
 - **No `writeback`.** Change a value, then assign it back, as in the shelve example.
+- **One machine only.** Processes can share a file only on the same machine, because WAL mode needs memory they all share. On a network drive, pass `wal=False`, and don't let several processes use the file at once: SQLite's file locking is unreliable on many network file systems.
+- **Extra files while open.** A file database gets `-wal` and `-shm` files next to it, which SQLite removes when the last connection closes. To back up or copy a store, close every connection first, or copy all three files together. More in [WAL.md](doc/WAL.md).
 - **One connection per thread.** A `Connection` has no locking of its own, so don't use one from several threads at once. Separate connections and processes can share a file.
 - **Not a cache manager.** There's no expiry, size limit or eviction; [diskcache](https://github.com/grantjenks/python-diskcache) has those.
 - **Tables hold plain values:** `int`, `float`, `str`, `bytes`, `bool` and `None`. Put other objects in a shelve.
