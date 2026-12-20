@@ -27,7 +27,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 | Pluggable serializer (JSON etc., not just pickle) | ❌ | ❌ | ❌ | ✅ | ✅ |
 | Open modes `r` / `w` / `c` / `n` | Partial (`rw` or read-only) | ✅ | ✅ | ✅ | n/a |
 | Choose per-write or batched commits | Batched only | Per-write only | Per-write only | ✅ either | Per-write, plus `transact()` |
-| Safe with several threads | Shares one connection, no locking | ❌ | ❌ | ✅ (one background writer thread) | ✅ |
+| Safe with several threads | ❌ (one connection per thread) | ❌ | ❌ | ✅ (one background writer thread) | ✅ |
 | Safe with several processes | ✅ Basic (WAL mode, configurable wait) | ❌ | Basic | Basic | ✅ (designed for it) |
 | Atomic insert-if-absent | ✅ `acquire()` | ❌ | ❌ | ❌ | ✅ `add()` |
 | Atomic counters (`incr` / `decr`) | ❌ | ❌ | ❌ | ❌ | ✅ |
@@ -37,7 +37,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 | Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
 | Fast bulk `update` / `clear` | ❌ (one row at a time) | ✅ | ✅ | ✅ | ✅ |
 | Query by value | ✅ `table()`: comparisons, `&` `\|` `~`, arithmetic, ranges ([table.md](doc/table.md)); `documents().find()`: equality on JSON fields ([json.md](doc/json.md)) | ❌ | ❌ | ❌ | Tags only |
-| Tests | ✅ pytest, CI on Linux and Windows | 49 | CPython's tests | ✅ | Extensive |
+| Tests | ✅ pytest, CI on Linux and Windows | ✅ 49 tests | ✅ CPython's tests | ✅ | ✅ extensive |
 
 ## Side by side with Yelp's sqlite3dbm
 
@@ -55,7 +55,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 | Open modes | Read-write, or read-only via a `?mode=ro` URI | dbm flags `r` / `w` / `c` / `n`, plus file permissions |
 | Dict API | Full `MutableMapping`: `[]`, `del`, `in`, `len`, iteration, `get`, `pop`, `popitem`, `setdefault`, `update`, `clear`, `keys` / `values` / `items` | The same, plus `has_key` |
 | Extras | `acquire()`: atomic insert-if-absent, usable as a simple lock | `get_many()` / `select()`: batched key lookups |
-| Threads | One connection can be shared across threads (`check_same_thread=False`) | Documented as not thread-safe |
+| Threads | One connection per thread: a connection can be passed between threads (`check_same_thread=False`), but has no locking for use by several at once | Documented as not thread-safe |
 | Tests / docs | pytest suite, CI on Linux and Windows; README and docs | 49 tests, Sphinx docs |
 
 ## Fixed problems
