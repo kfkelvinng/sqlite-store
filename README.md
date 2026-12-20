@@ -27,7 +27,7 @@ The package is `sqlite-store`, but the module you import is `sqlite_shelve`:
 from sqlite_shelve import Connection
 ```
 
-It needs Python 3.9 or later and only the standard library. Its SQLite needs to be 3.24 or later for `acquire()`, and 3.33 or later to open stores read-only; check with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`. To get the latest code from GitHub, `pip install git+https://github.com/kfkelvinng/sqlite-store`, or drop `sqlite_shelve.py` into your project.
+It needs Python 3.9 or later and only the standard library. Its SQLite needs to be 3.24 or later for `acquire()`, and 3.33 or later to open stores read-only; check with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`. To get the latest code from GitHub, `pip install git+https://github.com/kfkelvinng/sqlite-store`, or drop the `sqlite_shelve` folder into your project.
 
 ## Usage
 

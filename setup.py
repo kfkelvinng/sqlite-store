@@ -6,7 +6,7 @@ from setuptools import setup
 HERE = Path(__file__).parent
 REPO = "https://github.com/kfkelvinng/sqlite-store"
 VERSION = re.search(r'^__version__ = "([^"]+)"',
-                    (HERE / "sqlite_shelve.py").read_text(encoding="utf-8"), re.M).group(1)
+                    (HERE / "sqlite_shelve" / "__init__.py").read_text(encoding="utf-8"), re.M).group(1)
 
 
 def long_description() -> str:
@@ -34,7 +34,10 @@ setup(
     },
     author="Kelvin Ng",
     license="Apache-2.0",
-    py_modules=["sqlite_shelve"],
+    # A package rather than a single module, so it can ship py.typed (PEP 561):
+    # type checkers then use its hints when it is installed from PyPI.
+    packages=["sqlite_shelve"],
+    package_data={"sqlite_shelve": ["py.typed"]},
     python_requires=">=3.9",
     keywords=["sqlite", "shelve", "dict", "cache", "pickle", "json", "document store"],
     classifiers=[
@@ -49,5 +52,6 @@ setup(
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
         "Topic :: Database",
+        "Typing :: Typed",
     ],
 )
