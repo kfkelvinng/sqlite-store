@@ -228,15 +228,26 @@ class Connection:
                 self._conn.rollback()
             raise
 
+    def _require_table(self, name: str, default: str, mode: str):
+        """In a read-only mode, check the table exists, since it can't be created.
+
+        A missing name means the default table. Raises AssertionError, as earlier
+        versions did, but explicitly, so the check also runs under python -O.
+        """
+        if "w" in mode:
+            return
+        name = default if name is None else name
+        tables = {row[1] for row in self.sqlite_schema() if row[0] == "table"}
+        if name not in tables:
+            raise AssertionError(f"no table {name!r} in this database, and mode={mode!r} can't create it")
+
     def shelve(self, shelve_name: str = None, mode="rw") -> "SqliteShelve":
-        if "w" not in mode:
-            assert shelve_name in map(lambda t: t[1], self.sqlite_schema())
+        self._require_table(shelve_name, SqliteShelve._default_table, mode)
         return SqliteShelve(self, table_name=shelve_name)
 
     def documents(self, shelve_name: str = None, mode="rw") -> "JsonShelve":
         """A shelve whose values are stored as JSON text and can be queried with find()."""
-        if "w" not in mode:
-            assert shelve_name in map(lambda t: t[1], self.sqlite_schema())
+        self._require_table(shelve_name, JsonShelve._default_table, mode)
         return JsonShelve(self, table_name=shelve_name)
 
     def table(self, table_name: str = None, mode="rw") -> "Table":
@@ -244,8 +255,7 @@ class Connection:
 
         Columns are added the first time a row has a new key; no schema is needed.
         """
-        if "w" not in mode:
-            assert table_name in map(lambda t: t[1], self.sqlite_schema())
+        self._require_table(table_name, Table._default_table, mode)
         return Table(self, table_name=table_name)
 
     def sqlite_schema(self):
@@ -591,9 +601,10 @@ class Table:
     Each row has an integer "id". New keys become new columns. Values must be
     int, float, str, bytes, bool (stored as 1/0) or None.
     """
+    _default_table = "ROWS"
 
     def __init__(self, _conn_sh: "Connection", table_name: str = None):
-        self.table_name = "ROWS" if table_name is None else table_name
+        self.table_name = self._default_table if table_name is None else table_name
         self._sql_name = _quote(self.table_name)
         self._conn_sh = _conn_sh
         self._conn = _conn_sh._conn
