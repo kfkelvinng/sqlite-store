@@ -364,14 +364,23 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
         self._write(f"INSERT INTO {self._sql_name} (NAME, DATA) VALUES (?,?)",
                            [key, self._encode(value)])
 
-    def __delitem__(self, key: str):
+    def _delete(self, where: str = "", params=()) -> int:
+        """Delete the matching values, or all of them; returns how many were deleted."""
         starting = not self._conn.in_transaction
-        if self._write(f"DELETE from {self._sql_name} where NAME=(?)", [key]).rowcount == 0:
-            if starting and self._conn.in_transaction:
-                # Nothing was deleted: release the write lock this statement took
-                # rather than holding it, empty, until the next flush()
-                self._conn.rollback()
+        deleted = self._write(f"DELETE FROM {self._sql_name}{where}", params).rowcount
+        if deleted == 0 and starting and self._conn.in_transaction:
+            # Nothing was deleted: release the write lock this statement took
+            # rather than holding it, empty, until the next flush()
+            self._conn.rollback()
+        return deleted
+
+    def __delitem__(self, key: str):
+        if self._delete(" WHERE NAME=?", [key]) == 0:
             raise KeyError(key)
+
+    def clear(self) -> None:
+        """Delete every value, in one statement. Like other writes, it's saved by the next flush()."""
+        self._delete()
 
     def __contains__(self, item: str):
         c, = self._conn.execute(f"SELECT COUNT(*) FROM {self._sql_name} WHERE NAME=?", [item]).fetchone()

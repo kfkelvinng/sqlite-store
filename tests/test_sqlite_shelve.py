@@ -466,3 +466,52 @@ def test_mode_r_ignores_case_in_names_as_sqlite_does():
     with ss.Connection() as conn:
         conn.shelve("Prices")["a"] = 1
         assert dict(conn.shelve("prices", mode="r")) == {"a": 1}
+
+
+# --- clear() -------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind", ["shelve", "documents"])
+def test_clear_is_one_statement_and_leaves_other_shelves(kind):
+    with ss.Connection() as conn:
+        s, other = getattr(conn, kind)("s"), getattr(conn, kind)("other")
+        s.update({str(i): i for i in range(50)})
+        other["keep"] = 1
+        with conn.trace() as statements:
+            assert s.clear() is None
+        assert [q for q in statements.sql if not q.startswith("BEGIN")] == ['DELETE FROM "s"']
+        assert len(s) == 0 and dict(other) == {"keep": 1}
+        s["a"] = 1  # still usable
+        assert dict(s) == {"a": 1}
+
+
+def test_clear_is_saved_by_flush_like_other_writes(db):
+    with ss.Connection(db) as a, ss.Connection(db) as b:
+        sa, sb = a.shelve(), b.shelve()
+        sa["k"] = 1
+        a.flush()
+        sa.clear()
+        assert len(sa) == 0 and len(sb) == 1
+        a.flush()
+        assert len(sb) == 0
+
+
+def test_clear_on_an_empty_shelf_releases_the_write_lock(db):
+    with ss.Connection(db) as a, ss.Connection(db, timeout=0) as b:
+        sa, sb = a.shelve("a"), b.shelve("b")
+        sa.clear()
+        assert not a._conn.in_transaction
+        sb["k"] = 1  # would raise "database is locked" if a still held the lock
+
+
+def test_clear_on_an_empty_shelf_keeps_earlier_unsaved_writes():
+    with ss.Connection() as conn:
+        conn.shelve("other")["k"] = 1
+        conn.shelve("empty").clear()
+        assert conn.shelve("other")["k"] == 1
+
+
+def test_clear_on_an_empty_shelf_opened_read_only_raises():
+    with ss.Connection() as conn:
+        conn.shelve()
+        with pytest.raises(sqlite3.OperationalError, match="read-only"):
+            conn.shelve(mode="r").clear()

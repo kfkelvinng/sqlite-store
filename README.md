@@ -240,7 +240,7 @@ Each method takes a name and an optional `mode`, and creates the table if it isn
 - **One connection per thread.** A `Connection` has no locking of its own, so don't use one from several threads at once. Separate connections and processes can share a file.
 - **Not a cache manager.** There's no expiry, size limit or eviction; [diskcache](https://github.com/grantjenks/python-diskcache) has those.
 - **Tables hold plain values:** `int`, `float`, `str`, `bytes`, `bool` and `None`. Put other objects in a shelve.
-- **Bulk writes go one row at a time.** `update()`, `extend()` and `clear()` don't batch their SQL.
+- **Bulk writes go one row at a time.** `update()` and `extend()` don't batch their SQL.
 
 ## Comparison
 
