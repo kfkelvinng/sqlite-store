@@ -290,15 +290,19 @@ class Connection:
         if found is None:
             raise AssertionError(f"no table {name!r} in this database, and mode={mode!r} can't create it")
 
-    def shelve(self, shelve_name: str = None, mode="rw") -> "SqliteShelve":
+    def shelve(self, shelve_name: str = None, mode="rw", compresslevel: int = 6) -> "SqliteShelve":
         """A dict of pickled, compressed values.
 
         mode="r" opens an existing shelf read-only: a missing one raises
         AssertionError, and writes raise sqlite3.OperationalError.
         documents() and table() take the same modes.
+
+        compresslevel: how hard gzip works on values this shelf stores, from 1
+            (fastest) to 9 (smallest). 0 doesn't compress, for data that is
+            compressed already. It isn't saved: any shelf reads every level.
         """
         self._require_table(shelve_name, SqliteShelve._default_table, mode)
-        return SqliteShelve(self, table_name=shelve_name, mode=mode)
+        return SqliteShelve(self, table_name=shelve_name, mode=mode, compresslevel=compresslevel)
 
     def documents(self, shelve_name: str = None, mode="rw") -> "JsonShelve":
         """A shelve whose values are stored as JSON text and can be queried with find()."""
@@ -347,8 +351,11 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
     _default_table = "SHELVE"
     _data_type = "BLOB"
 
-    def __init__(self, _conn_sh: "Connection", table_name: str = None, mode: str = "rw"):
+    def __init__(self, _conn_sh: "Connection", table_name: str = None, mode: str = "rw", compresslevel: int = 6):
+        if not isinstance(compresslevel, int) or not 0 <= compresslevel <= 9:
+            raise ValueError(f"compresslevel must be a whole number from 0 to 9, not {compresslevel!r}")
         self._mode = mode
+        self._compresslevel = compresslevel
         self.table_name = self._default_table if table_name is None else table_name
         self._sql_name = _quote(self.table_name)
         self._conn = _conn_sh._conn
@@ -374,7 +381,7 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
         return self.keys()
 
     def _encode(self, value):
-        return gzip.compress(pickle.dumps(value))
+        return gzip.compress(pickle.dumps(value), self._compresslevel)
 
     def _decode(self, data):
         return self._decompress(data)

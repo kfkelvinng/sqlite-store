@@ -610,3 +610,33 @@ def test_update_waits_for_the_lock_and_rolls_back_cleanly(db):
         a.flush()
         sb.update(y=2)
         assert dict(sb) == {"x": 1, "y": 2}
+
+
+# --- compresslevel -------------------------------------------------------------
+
+@pytest.mark.parametrize("level", range(10))
+def test_every_compresslevel_is_read_by_any_shelf(db, level):
+    value = {"text": "some words to compress " * 200}
+    with ss.Connection(db) as conn:
+        conn.shelve(compresslevel=level)["k"] = value
+        conn.shelve(compresslevel=level).update(k2=value)
+    with ss.Connection(db) as conn:
+        assert dict(conn.shelve()) == {"k": value, "k2": value}
+
+
+def test_compresslevel_changes_the_stored_size():
+    value = "".join(f"line {i * 7919 % 1000} of some text\n" for i in range(5000))
+    with ss.Connection() as conn:
+        def size(**level):
+            conn.shelve(**level)["k"] = value
+            return conn._conn.execute("SELECT LENGTH(DATA) FROM SHELVE").fetchone()[0]
+        assert size(compresslevel=9) < size(compresslevel=1) < len(value) < size(compresslevel=0)
+        assert size() == size(compresslevel=6)
+
+
+@pytest.mark.parametrize("level", [-1, 10, 6.0, "6", None])
+def test_bad_compresslevel_is_rejected_when_opening(level):
+    with ss.Connection() as conn:
+        with pytest.raises(ValueError, match="compresslevel"):
+            conn.shelve(compresslevel=level)
+        assert conn.sqlite_schema() == []
