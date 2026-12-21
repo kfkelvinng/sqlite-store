@@ -88,11 +88,10 @@ diskcache handles this with WAL mode, very short transactions and retries.
 ## Other gaps, most important first
 
 1. **Pickle-only storage.** Opening a database file someone else made runs whatever code they hid in it. A JSON option, like sqlitedict and diskcache offer, would allow safe use and readable data.
-2. **Table names go into SQL unescaped.** A table name taken from user input can break the query or inject SQL.
-3. **Missing open modes.** There's no `n` (start fresh) or `c` (create only if missing). Read-only mode depends on `sqlite_schema`, which needs SQLite 3.33 or later.
-4. **Slow bulk operations.** `clear()` and `update()` run one SQL statement per row. A single `DELETE` and batched inserts would be much faster.
-5. **Document queries are equality-only.** `documents().find()` matches JSON fields by equality only. For comparisons, ranges and `OR` on flat columns, use `conn.table()` ([table.md](doc/table.md)).
-6. **Cache features.** Expiry, size limits and eviction are only worth adding for use as a cache; otherwise diskcache already covers that.
+2. **Missing open modes.** There's no `n` (start fresh) or `c` (create only if missing). Read-only mode depends on `sqlite_schema`, which needs SQLite 3.33 or later.
+3. **Slow bulk operations.** `clear()` and `update()` run one SQL statement per row. A single `DELETE` and batched inserts would be much faster.
+4. **Document queries are equality-only.** `documents().find()` matches JSON fields by equality only. For comparisons, ranges and `OR` on flat columns, use `conn.table()` ([table.md](doc/table.md)).
+5. **Cache features.** Expiry, size limits and eviction are only worth adding for use as a cache; otherwise diskcache already covers that.
 
 ## Roadmap
 
