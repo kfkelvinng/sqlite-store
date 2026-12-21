@@ -109,10 +109,12 @@ with Connection("store.db") as conn:  # open: one SQLite file, no suffixes added
 
 | Stored in a shelf | Pickled | File on disk | |
 |---|---|---|---|
-| Python source files (167 from the standard library) | 4.68 MB | 1.35 MB | **3.5x smaller** |
-| Segmentation masks (100 synthetic, 512×512 `uint8`) | 26.2 MB | 0.26 MB | 100x smaller: large flat areas |
+| Python source files (167 from the standard library) | 4.68 MB | 1.36 MB | **3.4x smaller** |
+| Segmentation masks (100 synthetic, 512×512 `uint8`) | 26.2 MB | 0.42 MB | 62x smaller: large flat areas |
 | Random bytes, like JPEG or PNG data (100 × 100 KB) | 10.0 MB | 10.1 MB | no change |
 | Tiny dicts (10,000) | 0.59 MB | 1.00 MB | larger: each value is too small to compress |
+
+That's gzip level 6, the default. `conn.shelve("cache", compresslevel=9)` makes files a little smaller but writes slower, and `compresslevel=0` skips compression, for data like JPEGs. Any shelf can read values stored at any level.
 
 **Type hints.** Annotate a shelve with its value type, and type checkers such as mypy check what you store and read:
 

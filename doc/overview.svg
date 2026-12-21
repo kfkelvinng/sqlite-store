@@ -115,7 +115,7 @@
   <!-- bottom: why -->
   <g class="sans" font-size="13">
     <rect class="pill" x="30" y="370" width="268" height="32" rx="16" stroke-width="1"/>
-    <text class="text" x="164" y="391" text-anchor="middle">Shelves shrink text about 3.5×</text>
+    <text class="text" x="164" y="391" text-anchor="middle">Shelves shrink text about 3.4×</text>
     <rect class="pill" x="316" y="370" width="268" height="32" rx="16" stroke-width="1"/>
     <text class="text" x="450" y="391" text-anchor="middle">flush() survives a crash</text>
     <rect class="pill" x="602" y="370" width="268" height="32" rx="16" stroke-width="1"/>

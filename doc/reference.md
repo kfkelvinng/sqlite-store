@@ -36,11 +36,13 @@ Each method takes a name and an optional `mode`, and creates the table if it isn
 
 | Method | Name if you leave it out | What it opens |
 |---|---|---|
-| `conn.shelve(name, mode="rw")` | `SHELVE` | A dict of pickled, compressed values |
+| `conn.shelve(name, mode="rw", compresslevel=6)` | `SHELVE` | A dict of pickled, compressed values |
 | `conn.documents(name, mode="rw")` | `DOCUMENTS` | A dict of JSON documents you can query by field |
 | `conn.table(name, mode="rw")` | `ROWS` | Rows of columns you can query |
 
 `mode="r"` opens one shelf or table read-only: writing to it raises an error, and so does opening one that doesn't exist. Other shelves in the file, and the same shelf opened again without `mode="r"`, can still be written. To make the whole file read-only, use `Connection(path, mode="r")`.
+
+`compresslevel` is how hard gzip works on the values a shelf stores: 1 is fastest, 9 is smallest, and 0 doesn't compress. It applies only to values stored through that shelf and isn't saved in the file, so pass it each time you open the shelf to write. On real files (Python source, C headers, JSON, compiled libraries), level 6 compressed about 2 to 3 times faster than level 9, and the result was 0.3 to 2.3% larger. Up to 0.3.3, shelves always used level 9.
 
 ## Errors to expect
 
@@ -65,4 +67,4 @@ Each method takes a name and an optional `mode`, and creates the table if it isn
 - **One connection per thread.** A `Connection` has no locking of its own, so don't use one from several threads at once. Separate connections and processes can share a file.
 - **Not a cache manager.** There's no expiry, size limit or eviction; [diskcache](https://github.com/grantjenks/python-diskcache) has those.
 - **Tables hold plain values:** `int`, `float`, `str`, `bytes`, `bool` and `None`. Put other objects in a shelve.
-- **Compression takes most of the time when filling a shelf.** `update()` batches its SQL, but each value is still pickled and gzip-compressed. Document shelves and tables skip that, so they fill faster.
+- **Compression takes most of the time when filling a shelf.** `update()` batches its SQL, but each value is still pickled and gzip-compressed. A lower `compresslevel` helps with large values. Document shelves and tables skip that, so they fill faster.
