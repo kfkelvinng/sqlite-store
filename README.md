@@ -207,7 +207,7 @@ Writes are saved by `conn.flush()`, `conn.close()` or the end of a `with` block.
 
 ### Opening shelves and tables
 
-Each method takes a name and an optional `mode`, and creates the table if it isn't there yet. Use a different name for each one in a file.
+Each method takes a name and an optional `mode`, and creates the table if it isn't there yet. Any non-empty string works as a name, such as `"my-data"`, except ones starting with `sqlite_`, which SQLite reserves. SQLite ignores upper and lower case in names. Use a different name for each one in a file.
 
 | Method | Name if you leave it out | What it opens |
 |---|---|---|

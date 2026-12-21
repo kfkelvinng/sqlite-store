@@ -329,3 +329,61 @@ def test_read_only_open_does_not_mistake_an_index_for_a_table(tmp_path):
         ro.table("points", mode="r")
         with pytest.raises(AssertionError):
             ro.table(name, mode="r")
+
+
+# --- names --------------------------------------------------------------------
+
+AWKWARD_NAMES = ["my-data", "order", "a b", "2024", "a.b", 'say "hi"', "it's", "a]b", "数据",
+                 "victim; DROP TABLE victim; --"]
+
+
+@pytest.mark.parametrize("name", AWKWARD_NAMES)
+@pytest.mark.parametrize("kind", ["shelve", "documents"])
+def test_any_name_works_for_every_operation(db, kind, name):
+    with ss.Connection(db) as conn:
+        victim = getattr(conn, kind)("victim")
+        victim["keep"] = 1
+        s = getattr(conn, kind)(name)
+        assert s.table_name == name
+        s["a"] = {"x": 1}
+        s.update({"b": {"x": 2}, "c": {"x": 3}})
+        assert s["a"] == {"x": 1}
+        assert "a" in s and "zz" not in s and len(s) == 3
+        assert sorted(s) == sorted(s.keys()) == ["a", "b", "c"]
+        assert sorted(v["x"] for v in s.values()) == [1, 2, 3]
+        assert dict(s.items())["b"] == {"x": 2}
+        assert s.acquire("a", {}) is False and s.acquire("d", {"x": 4}) is True
+        del s["d"]
+        assert [row[1] for row in conn.table_info(name)] == ["NAME", "DATA"]
+        assert dict(victim) == {"keep": 1}
+    with ss.Connection(db, mode="r") as ro:
+        assert len(getattr(ro, kind)(name, mode="r")) == 3
+
+
+@pytest.mark.parametrize("name", AWKWARD_NAMES)
+def test_any_name_works_for_document_queries(name):
+    with ss.Connection() as conn:
+        docs = conn.documents(name)
+        docs["a"], docs["b"] = {"x": 1}, {"x": 2}
+        assert [k for k, _ in docs.find(x=2)] == ["b"]
+        if conn.sql_json:
+            assert docs.create_index("x") == f"{name}__x"
+            assert [k for k, _ in docs.find(x=2)] == ["b"]
+
+
+@pytest.mark.parametrize("name", ["", 5])
+def test_names_that_are_not_text_are_rejected(name):
+    with ss.Connection() as conn:
+        with pytest.raises(ValueError, match="non-empty strings"):
+            conn.shelve(name)
+
+
+def test_shelf_made_before_names_were_quoted_still_opens(db):
+    old = sqlite3.connect(db)
+    old.execute("CREATE TABLE IF NOT EXISTS Prices (NAME TEXT PRIMARY KEY ON CONFLICT REPLACE, DATA BLOB)")
+    old.execute("INSERT INTO Prices (NAME, DATA) VALUES (?,?)", ["a", bz2.compress(pickle.dumps(1))])
+    old.commit()
+    old.close()
+    with ss.Connection(db) as conn:
+        assert dict(conn.shelve("Prices")) == {"a": 1}
+        assert dict(conn.shelve("prices")) == {"a": 1}  # SQLite ignores case in table names, quoted or not

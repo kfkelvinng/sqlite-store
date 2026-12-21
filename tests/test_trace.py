@@ -81,7 +81,7 @@ def test_trace_records_every_statement_in_order(conn, t):
     assert 'ALTER TABLE "points" ADD COLUMN "flag"' in sql
     assert 'UPDATE "points" SET "flag" = 1 WHERE ("x" = 9)' in sql
     assert 'DELETE FROM "points" WHERE ("x" = 0)' in sql
-    assert any(s.startswith("INSERT INTO objects") for s in sql)
+    assert any(s.startswith('INSERT INTO "objects"') for s in sql)
     assert sql.index('ALTER TABLE "points" ADD COLUMN "flag"') < sql.index(
         'UPDATE "points" SET "flag" = 1 WHERE ("x" = 9)')
     assert all(s.plan is None for s in statements)

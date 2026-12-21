@@ -292,7 +292,7 @@ class Connection:
         return self._conn.execute("PRAGMA table_list").fetchall()
 
     def table_info(self, table_name):
-        return self._conn.execute(f"PRAGMA table_info([{table_name}]);").fetchall()
+        return self._conn.execute(f"PRAGMA table_info({_quote(table_name)})").fetchall()
 
 from typing import Any, Iterator, Mapping, MutableMapping, Optional, Tuple, TypeVar
 
@@ -304,10 +304,11 @@ class SqliteShelve(MutableMapping[str, V]):
 
     def __init__(self, _conn_sh: "Connection", table_name: str = None):
         self.table_name = self._default_table if table_name is None else table_name
+        self._sql_name = _quote(self.table_name)
         self._conn = _conn_sh._conn
         self._conn_sh = _conn_sh
         self._conn_sh._write(
-            f"CREATE TABLE IF NOT EXISTS {self.table_name} "
+            f"CREATE TABLE IF NOT EXISTS {self._sql_name} "
             f"(NAME TEXT PRIMARY KEY ON CONFLICT REPLACE, DATA {self._data_type})")
 
     def __enter__(self):
@@ -317,7 +318,7 @@ class SqliteShelve(MutableMapping[str, V]):
         self._conn_sh.flush()
 
     def __getitem__(self, item: str) -> V:
-        row = self._conn.execute(f"SELECT DATA FROM {self.table_name} WHERE NAME=?", [item]).fetchone()
+        row = self._conn.execute(f"SELECT DATA FROM {self._sql_name} WHERE NAME=?", [item]).fetchone()
         if row is None:
             raise KeyError(item)
         return self._decode(row[0])
@@ -338,12 +339,12 @@ class SqliteShelve(MutableMapping[str, V]):
         return pickle.loads(bz2.decompress(blb))
 
     def __setitem__(self, key: str, value: V):
-        self._conn_sh._write(f"INSERT INTO {self.table_name} (NAME, DATA) VALUES (?,?)",
+        self._conn_sh._write(f"INSERT INTO {self._sql_name} (NAME, DATA) VALUES (?,?)",
                            [key, self._encode(value)])
 
     def __delitem__(self, key: str):
         starting = not self._conn.in_transaction
-        if self._conn_sh._write(f"DELETE from {self.table_name} where NAME=(?)", [key]).rowcount == 0:
+        if self._conn_sh._write(f"DELETE from {self._sql_name} where NAME=(?)", [key]).rowcount == 0:
             if starting and self._conn.in_transaction:
                 # Nothing was deleted: release the write lock this statement took
                 # rather than holding it, empty, until the next flush()
@@ -351,11 +352,11 @@ class SqliteShelve(MutableMapping[str, V]):
             raise KeyError(key)
 
     def __contains__(self, item: str):
-        c, = self._conn.execute(f"SELECT COUNT(*) FROM {self.table_name} WHERE NAME=?", [item]).fetchone()
+        c, = self._conn.execute(f"SELECT COUNT(*) FROM {self._sql_name} WHERE NAME=?", [item]).fetchone()
         return c == 1
 
     def __len__(self):
-        c, = self._conn.execute(f"SELECT COUNT(*) FROM {self.table_name}").fetchone()
+        c, = self._conn.execute(f"SELECT COUNT(*) FROM {self._sql_name}").fetchone()
         return c
 
     def acquire(self, key: str, value: V) -> bool:
@@ -365,20 +366,20 @@ class SqliteShelve(MutableMapping[str, V]):
         connection), so other connections and processes see the claim at once.
         """
         acquired = self._conn_sh._write(
-            f"INSERT INTO {self.table_name} (NAME, DATA) VALUES (?,?) ON CONFLICT DO NOTHING",
+            f"INSERT INTO {self._sql_name} (NAME, DATA) VALUES (?,?) ON CONFLICT DO NOTHING",
             [key, self._encode(value)]).rowcount == 1
         self._conn_sh.flush()
         return acquired
 
     def keys(self):
-        return map(lambda x: x[0], self._conn.execute(f"SELECT NAME FROM {self.table_name}"))
+        return map(lambda x: x[0], self._conn.execute(f"SELECT NAME FROM {self._sql_name}"))
 
     def values(self):
-        return map(lambda x: self._decode(x[1]), self._conn.execute(f"SELECT NAME, DATA FROM {self.table_name}"))
+        return map(lambda x: self._decode(x[1]), self._conn.execute(f"SELECT NAME, DATA FROM {self._sql_name}"))
 
     def items(self):
         return map(lambda x: (x[0], self._decode(x[1])),
-                   self._conn.execute(f"SELECT NAME, DATA FROM {self.table_name}"))
+                   self._conn.execute(f"SELECT NAME, DATA FROM {self._sql_name}"))
 
 
 _FIELD_PART = re.compile(r'^[^."\'\\]+$')
@@ -445,7 +446,7 @@ class JsonShelve(SqliteShelve[Any]):
                     # json_extract returns objects and arrays as JSON text;
                     # don't let that text match a string value
                     conditions.append(f"json_type(DATA, '{path}') = 'text'")
-        sql = f"SELECT NAME, DATA FROM {self.table_name}"
+        sql = f"SELECT NAME, DATA FROM {self._sql_name}"
         if conditions:
             sql += " WHERE " + " AND ".join(conditions)
         return map(lambda x: (x[0], self._decode(x[1])), self._conn.execute(sql, params))
@@ -494,7 +495,7 @@ class JsonShelve(SqliteShelve[Any]):
                 f"Can't index {field!r}: {reason}. find() still works here by filtering in Python, "
                 f"without an index. For indexes, {fix}.")
         name = f"{self.table_name}__{re.sub(r'[^0-9A-Za-z_]', '_', field)}"
-        self._conn_sh._write(f'CREATE INDEX IF NOT EXISTS "{name}" ON {self.table_name}'
+        self._conn_sh._write(f"CREATE INDEX IF NOT EXISTS {_quote(name)} ON {self._sql_name}"
                              f"(json_extract(DATA, '{path}'))")
         return name
 
