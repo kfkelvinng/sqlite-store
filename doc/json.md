@@ -49,7 +49,7 @@ with Connection("store.db") as conn:
 | `docs.popitem()` | Remove and return some `(name, doc)` pair; `KeyError` if empty. |
 | `docs.setdefault(name, doc)` | Return the existing value, or store and return `doc`. |
 | `docs.update(other, **more)` | Store every pair from a mapping, an iterable of pairs, or keyword arguments. |
-| `docs.clear()` | Delete every document (one row at a time, so it's slow on large shelves). |
+| `docs.clear()` | Delete every document, in one SQL statement. |
 | `iter(docs)`, `docs.keys()` | Iterate over names. |
 | `docs.values()`, `docs.items()` | Iterate over documents, or `(name, doc)` pairs. These are one-pass iterators, not reusable views like a dict's. |
 | `docs == {...}` | Compare with any mapping by contents. |
