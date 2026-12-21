@@ -12,10 +12,12 @@
 pip install sqlite-store
 ```
 
-```python
-from sqlite_shelve import Connection  # the package is sqlite-store, the module is sqlite_shelve
+The package is `sqlite-store`; the module you import is `sqlite_shelve`:
 
-with Connection("store.db") as conn:  # one file; everything is saved when the block ends
+```python
+from sqlite_shelve import Connection
+
+with Connection("store.db") as conn:      # saved when the block ends
     cache = conn.shelve("cache")          # a dict for any Python object
     cache["page-1"] = {"tags": {"new"}, "size": (3, 4)}
     print(cache["page-1"])                # {'tags': {'new'}, 'size': (3, 4)}
@@ -24,7 +26,7 @@ with Connection("store.db") as conn:  # one file; everything is saved when the b
     people["bob"] = {"age": 25, "city": "LDN"}
     print(dict(people.find(city="LDN")))  # {'bob': {'age': 25, 'city': 'LDN'}}
 
-    runs = conn.table("runs")             # rows you can query, with no schema to declare
+    runs = conn.table("runs")             # rows you can query, no schema
     runs.extend([{"model": "a", "loss": 0.31}, {"model": "b", "loss": 0.12}])
     print({run["model"] for run in runs[runs.loss < 0.2]})  # {'b'}
 ```
