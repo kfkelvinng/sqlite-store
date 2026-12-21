@@ -205,6 +205,31 @@ with Connection() as conn:
 
 Writes are saved by `conn.flush()`, `conn.close()` or the end of a `with` block.
 
+### Opening shelves and tables
+
+Each method takes a name and an optional `mode`, and creates the table if it isn't there yet. Use a different name for each one in a file.
+
+| Method | Name if you leave it out | What it opens |
+|---|---|---|
+| `conn.shelve(name, mode="rw")` | `SHELVE` | A dict of pickled, compressed values |
+| `conn.documents(name, mode="rw")` | `DOCUMENTS` | A dict of JSON documents you can query by field |
+| `conn.table(name, mode="rw")` | `ROWS` | Rows of columns you can query |
+
+`mode="r"` here only means "don't create a missing table": it raises an error instead, and doesn't block writes. To block writes, open the whole file with `Connection(path, mode="r")`.
+
+## Errors to expect
+
+| When | What's raised |
+|---|---|
+| Reading or deleting a key that isn't there | `KeyError` |
+| Another connection holds the write lock for longer than `timeout` | `sqlite3.OperationalError`: database is locked |
+| Opening a file that doesn't exist with `Connection(path, mode="r")` | `sqlite3.OperationalError`: unable to open database file |
+| Writing through a read-only connection, or opening a table that doesn't exist on one | `sqlite3.OperationalError`: attempt to write a readonly database |
+| Opening a table that doesn't exist with `mode="r"`, as in `conn.shelve("name", mode="r")` | `AssertionError`, naming the missing table |
+| Opening a file that isn't a SQLite database | `sqlite3.DatabaseError`: file is not a database |
+| Storing a value that isn't JSON in a document shelve, or isn't a plain value in a table | `TypeError` |
+| Needing SQLite's JSON functions when it has none (`sql_json=True` or `create_index()`) | `JsonUnavailableError` |
+
 ## Limitations
 
 - **Writes are saved in batches.** Nothing is on disk until `flush()` (or `acquire()`, which saves at once), so a crash loses the writes since the last one. There's no per-write commit option.
@@ -222,26 +247,15 @@ How sqlite-store compares with Yelp's sqlite3dbm, Python's `dbm.sqlite3`, sqlite
 
 | Feature | sqlite-store | Yelp | stdlib `dbm.sqlite3` | sqlitedict | diskcache |
 |---|---|---|---|---|---|
-| Full dict API | ✅ | ✅ | ✅ (via `shelve`) | ✅ | ✅ |
-| Typed values (`SqliteShelve[MyType]`) | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Several tables in one file | ✅ | ❌ | ❌ | ✅ | ❌ |
 | Built-in compression | ✅ gzip | ❌ | ❌ | Do-it-yourself | ✅ (JSON + zlib option) |
-| Pluggable serializer (JSON etc., not just pickle) | ❌ | ❌ | ❌ | ✅ | ✅ |
-| Open modes `r` / `w` / `c` / `n` | Partial (`rw` or read-only) | ✅ | ✅ | ✅ | n/a |
 | Choose per-write or batched commits | Batched only | Per-write only | Per-write only | ✅ either | Per-write, plus `transact()` |
 | Safe with several threads | ❌ (one connection per thread) | ❌ | ❌ | ✅ (one background writer thread) | ✅ |
 | Safe with several processes | ✅ Basic (WAL mode, configurable wait) | ❌ | Basic | Basic | ✅ (designed for it) |
 | Atomic insert-if-absent | ✅ `acquire()` | ❌ | ❌ | ❌ | ✅ `add()` |
-| Atomic counters (`incr` / `decr`) | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Locks and semaphores across processes | Partial (`acquire()` commits at once, so it works as a one-shot claim) | ❌ | ❌ | ❌ | ✅ `Lock`, `RLock`, `BoundedSemaphore` |
-| Expiry, size limits, LRU/LFU eviction | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Memoize decorator, queues, ordered index | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
-| Fast bulk `update` / `clear` | ❌ (one row at a time) | ✅ | ✅ | ✅ | ✅ |
 | Query by value | ✅ `table()`: comparisons, `&` `\|` `~`, arithmetic, ranges ([table.md](doc/table.md)); `documents().find()`: equality on JSON fields ([json.md](doc/json.md)) | ❌ | ❌ | ❌ | Tags only |
-| Tests | ✅ pytest, CI on Linux and Windows | ✅ 49 tests | ✅ CPython's tests | ✅ | ✅ extensive |
 
-[Read more in COMPARISON.md](COMPARISON.md): what each library is, a detailed side-by-side with Yelp's sqlite3dbm, fixed problems, known gaps and the roadmap.
+[Read more in COMPARISON.md](COMPARISON.md): the full 18-row feature table, including what the others have and sqlite-store doesn't, what each library is, a detailed side-by-side with Yelp's sqlite3dbm, fixed problems, known gaps and the roadmap.
 
 ## License
 
