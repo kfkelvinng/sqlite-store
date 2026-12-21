@@ -291,3 +291,55 @@ def test_aggregate_names_shadow_columns(t):
     row_id = t.append({"max": 1})
     assert ids(t[t["max"] == 1]) == [row_id]
     assert t.max("max") == 1
+
+
+# --- extend() ------------------------------------------------------------------
+
+def test_extend_mixes_rows_with_different_keys():
+    with ss.Connection() as conn:
+        t = conn.table()
+        ids = t.extend([{"x": 1}, {}, {"y": 2, "x": 3}, {"x": 4, "y": 5}, {"x": 6}, {"z": 7}])
+        assert ids == [1, 2, 3, 4, 5, 6]
+        assert t.columns == ["x", "y", "z"]
+        assert [(r["x"], r["y"], r["z"]) for r in iter(t)] == [
+            (1, None, None), (None, None, None), (3, 2, None), (4, 5, None), (6, None, None), (None, None, 7)]
+        assert t.extend([]) == []
+        assert t.extend({"x": i} for i in range(3)) == [7, 8, 9]
+
+
+def test_extend_returns_the_real_ids_when_they_are_not_consecutive():
+    with ss.Connection() as conn:
+        t = conn.table()
+        conn._conn.execute(f'INSERT INTO "ROWS" ("id") VALUES ({2**63 - 1})')  # SQLite now picks random free ids
+        ids = t.extend([{"x": i} for i in range(5)])
+        assert [t[i]["x"] for i in ids] == [0, 1, 2, 3, 4]
+
+
+def test_extend_looks_columns_up_once():
+    with ss.Connection() as conn:
+        t = conn.table()
+        with conn.trace() as statements:
+            t.extend([{"x": i, "y": i} if i % 2 else {"x": i} for i in range(100)])
+        assert sum(s.startswith("PRAGMA table_info") for s in statements.sql) <= 2
+        assert sum(s.startswith("INSERT") for s in statements.sql) == 100
+
+
+@pytest.mark.parametrize("bad", [{"x": [1]}, {"id": 5}, {"": 1}, {"x": 2**70}])
+def test_extend_keeps_rows_added_before_a_bad_one(bad):
+    with ss.Connection() as conn:
+        t = conn.table()
+        with pytest.raises((TypeError, ValueError, OverflowError)):
+            t.extend([{"x": 1}, {"x": 2}, bad, {"x": 3}])
+        assert [r["x"] for r in iter(t)] == [1, 2]
+
+
+def test_extend_from_a_generator_that_uses_the_table():
+    with ss.Connection() as conn:
+        t = conn.table()
+
+        def rows():
+            yield {"x": 1}
+            t.append({"new": 5})  # adds a column while extend() is running
+            yield {"x": t.max("x") + 1, "new": 6}
+        t.extend(rows())
+        assert [(r["x"], r["new"]) for r in iter(t)] == [(1, None), (None, 5), (2, 6)]
