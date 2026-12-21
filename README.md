@@ -247,6 +247,8 @@ How sqlite-store compares with Yelp's sqlite3dbm, Python's `dbm.sqlite3`, sqlite
 
 | Feature | sqlite-store | Yelp | stdlib `dbm.sqlite3` | sqlitedict | diskcache |
 |---|---|---|---|---|---|
+| Full dict API | ✅ | ✅ | ✅ (via `shelve`) | ✅ | ✅ |
+| Typed values (`SqliteShelve[MyType]`) | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Several tables in one file | ✅ | ❌ | ❌ | ✅ | ❌ |
 | Built-in compression | ✅ gzip | ❌ | ❌ | Do-it-yourself | ✅ (JSON + zlib option) |
 | Choose per-write or batched commits | Batched only | Per-write only | Per-write only | ✅ either | Per-write, plus `transact()` |
