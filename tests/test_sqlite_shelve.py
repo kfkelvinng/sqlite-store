@@ -387,3 +387,82 @@ def test_shelf_made_before_names_were_quoted_still_opens(db):
     with ss.Connection(db) as conn:
         assert dict(conn.shelve("Prices")) == {"a": 1}
         assert dict(conn.shelve("prices")) == {"a": 1}  # SQLite ignores case in table names, quoted or not
+
+
+# --- mode="r" on a shelf or table ----------------------------------------------
+
+SHELF_WRITES = {
+    "set": lambda s: s.__setitem__("b", {"x": 2}),
+    "overwrite": lambda s: s.__setitem__("a", {"x": 2}),
+    "delete": lambda s: s.__delitem__("a"),
+    "delete missing": lambda s: s.__delitem__("zz"),
+    "update": lambda s: s.update(b={"x": 2}),
+    "setdefault": lambda s: s.setdefault("b", {}),
+    "pop": lambda s: s.pop("a"),
+    "popitem": lambda s: s.popitem(),
+    "clear": lambda s: s.clear(),
+    "acquire": lambda s: s.acquire("b", {}),
+    "acquire taken": lambda s: s.acquire("a", {}),
+}
+TABLE_WRITES = {
+    "append": lambda t: t.append({"x": 2}),
+    "append empty": lambda t: t.append({}),
+    "append new column": lambda t: t.append({"new": 2}),
+    "extend": lambda t: t.extend([{"x": 2}]),
+    "set rows": lambda t: t.__setitem__(t.x == 1, {"x": 2}),
+    "set new column": lambda t: t.__setitem__(t.x == 1, {"new": 2}),
+    "set row id": lambda t: t.__setitem__(1, {"x": 2}),
+    "delete rows": lambda t: t.__delitem__(t.x == 1),
+    "delete row id": lambda t: t.__delitem__(1),
+    "selection update": lambda t: t[t.x == 1].update({"x": 2}),
+    "selection delete": lambda t: t[t.x == 1].delete(),
+    "create_index": lambda t: t.create_index("x"),
+}
+READ_ONLY_CASES = ([(kind, name, op) for kind in ("shelve", "documents") for name, op in SHELF_WRITES.items()]
+                   + [("table", name, op) for name, op in TABLE_WRITES.items()])
+
+
+def fill(conn):
+    conn.shelve()["a"] = {"x": 1}
+    conn.documents()["a"] = {"x": 1}
+    conn.table().append({"x": 1})
+    conn.flush()
+
+
+@pytest.mark.parametrize("kind, name, op", READ_ONLY_CASES, ids=lambda v: v if isinstance(v, str) else "")
+def test_mode_r_blocks_every_write(kind, name, op):
+    with ss.Connection() as conn:  # the connection itself can write
+        fill(conn)
+        before = list(conn._conn.iterdump())
+        with pytest.raises(sqlite3.OperationalError, match="read-only with mode='r'"):
+            op(getattr(conn, kind)(mode="r"))
+        assert not conn._conn.in_transaction
+        assert list(conn._conn.iterdump()) == before
+
+
+def test_mode_r_blocks_document_indexes():
+    with ss.Connection() as conn:
+        fill(conn)
+        if not conn.sql_json:
+            pytest.skip("no JSON functions")
+        with pytest.raises(sqlite3.OperationalError, match="read-only"):
+            conn.documents(mode="r").create_index("x")
+
+
+def test_mode_r_reads_and_leaves_other_handles_writable():
+    with ss.Connection() as conn:
+        fill(conn)
+        shelf, docs, t = conn.shelve(mode="r"), conn.documents(mode="r"), conn.table(mode="r")
+        assert dict(shelf) == dict(docs) == {"a": {"x": 1}}
+        assert shelf.get("zz") is None and shelf.setdefault("a") == {"x": 1}
+        assert [k for k, _ in docs.find(x=1)] == ["a"]
+        assert t[1] == {"id": 1, "x": 1} and t.max("x") == 1 and t[t.x == 1].explain().sql
+
+        conn.shelve()["b"] = 2  # another handle on the same shelf can still write
+        assert shelf["b"] == 2
+
+
+def test_mode_r_ignores_case_in_names_as_sqlite_does():
+    with ss.Connection() as conn:
+        conn.shelve("Prices")["a"] = 1
+        assert dict(conn.shelve("prices", mode="r")) == {"a": 1}

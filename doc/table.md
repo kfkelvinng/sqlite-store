@@ -30,7 +30,7 @@ with Connection() as conn:  # in memory, so each run starts empty
 
 | Operation | What it does |
 |---|---|
-| `conn.table(name=None)` | Open, or create, a table (default name `ROWS`). Pass `mode="r"` on a read-only connection; it asserts that the table exists. |
+| `conn.table(name=None)` | Open, or create, a table (default name `ROWS`). `mode="r"` opens an existing one read-only: writes raise `sqlite3.OperationalError`, and a missing table raises `AssertionError`. Use it on a read-only connection too. |
 | `t.columns` | Column names in the order they were added, without `id`. |
 | `len(t)`, `iter(t)` | Number of rows; every row as a dict, in `id` order. |
 

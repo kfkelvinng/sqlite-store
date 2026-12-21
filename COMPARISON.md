@@ -52,7 +52,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 | Tables per file | Many: one shelve per table | One fixed `kv_table` |
 | Values | pickle + gzip, stored as BLOB (bz2 also readable) | Strings in `dbm`, pickled by `sshelve`, stored as TEXT |
 | Commits | Batched: on `flush()`, `close()` or leaving a `with` block; `acquire()` saves at once | After every write |
-| Open modes | Read-write, or read-only via a `?mode=ro` URI | dbm flags `r` / `w` / `c` / `n`, plus file permissions |
+| Open modes | Read-write or read-only, for the whole file (a `?mode=ro` URI) or one shelf or table | dbm flags `r` / `w` / `c` / `n`, plus file permissions |
 | Dict API | Full `MutableMapping`: `[]`, `del`, `in`, `len`, iteration, `get`, `pop`, `popitem`, `setdefault`, `update`, `clear`, `keys` / `values` / `items` | The same, plus `has_key` |
 | Extras | `acquire()`: atomic insert-if-absent, usable as a simple lock | `get_many()` / `select()`: batched key lookups |
 | Threads | One connection per thread: a connection can be passed between threads (`check_same_thread=False`), but has no locking for use by several at once | Documented as not thread-safe |
