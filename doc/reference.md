@@ -53,7 +53,7 @@ Each method takes a name and an optional `mode`, and creates the table if it isn
 | Opening a file that doesn't exist with `Connection(path, mode="r")` | `sqlite3.OperationalError`: unable to open database file |
 | Writing through a read-only connection, or opening a table that doesn't exist on one | `sqlite3.OperationalError`: attempt to write a readonly database |
 | Writing to a shelf or table opened with `mode="r"` | `sqlite3.OperationalError`, naming the shelf or table |
-| Opening a table that doesn't exist with `mode="r"`, as in `conn.shelve("name", mode="r")` | `AssertionError`, naming the missing table |
+| Opening a table that doesn't exist with `mode="r"`, as in `conn.shelve("name", mode="r")` | `TableNotFoundError`, naming the missing table. It's a kind of `AssertionError`, which versions before 0.4.1 raised. |
 | Opening a file that isn't a SQLite database | `sqlite3.DatabaseError`: file is not a database |
 | Storing a value that isn't JSON in a document shelve, or isn't a plain value in a table | `TypeError` |
 | Needing SQLite's JSON functions when it has none (`sql_json=True` or `create_index()`) | `JsonUnavailableError` |

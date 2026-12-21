@@ -31,7 +31,7 @@ with Connection("store.db") as conn:
 | Operation | What it does |
 |---|---|
 | `Connection(path, sql_json=None)` | Open a store. `sql_json`: `None` auto-detects JSON support (default), `False` always filters in Python, `True` requires JSON and raises `JsonUnavailableError` if it's missing. Also takes `mode`, `timeout` and `wal`, as for pickled shelves. |
-| `conn.documents(name=None)` | Open, or create, a document shelve stored in table `name` (default `DOCUMENTS`). `mode="r"` opens an existing one read-only: writes raise `sqlite3.OperationalError`, and a missing table raises `AssertionError`. Use it on a read-only connection too. |
+| `conn.documents(name=None)` | Open, or create, a document shelve stored in table `name` (default `DOCUMENTS`). `mode="r"` opens an existing one read-only: writes raise `sqlite3.OperationalError`, and a missing table raises `TableNotFoundError`. Use it on a read-only connection too. |
 | `conn.sql_json` | `True` if `find()` runs in SQL on this connection, `False` if it filters in Python. |
 | `conn.sqlite_has_json()` | `True` if this SQLite has JSON functions, whatever `sql_json` is set to. |
 
