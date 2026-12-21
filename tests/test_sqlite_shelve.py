@@ -125,7 +125,7 @@ def test_read_only_mode(db):
         assert shelf["a"] == 1
         with pytest.raises(sqlite3.OperationalError):
             shelf["b"] = 2
-        with pytest.raises(AssertionError):
+        with pytest.raises(ss.TableNotFoundError):
             ro.shelve("missing", mode="r")
 
 
@@ -315,9 +315,9 @@ def test_read_only_open_of_a_missing_table_says_which(tmp_path, kind):
     with ss.Connection(db) as conn:
         conn.shelve("other")["k"] = 1
     with ss.Connection(db, mode="r") as ro:
-        with pytest.raises(AssertionError, match="no table .* mode='r'"):
+        with pytest.raises(ss.TableNotFoundError, match="no table .* mode='r'"):
             getattr(ro, kind)(mode="r")  # default table was never created
-        with pytest.raises(AssertionError, match="'missing'"):
+        with pytest.raises(ss.TableNotFoundError, match="'missing'"):
             getattr(ro, kind)("missing", mode="r")
 
 
@@ -640,3 +640,10 @@ def test_bad_compresslevel_is_rejected_when_opening(level):
         with pytest.raises(ValueError, match="compresslevel"):
             conn.shelve(compresslevel=level)
         assert conn.sqlite_schema() == []
+
+
+def test_missing_table_error_is_still_an_assertion_error():
+    with ss.Connection() as conn:
+        with pytest.raises(AssertionError, match="no table 'gone'"):  # what versions before 0.4.1 raised
+            conn.shelve("gone", mode="r")
+        assert conn.sqlite_schema() == []  # and nothing was created

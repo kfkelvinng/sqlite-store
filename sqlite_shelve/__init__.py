@@ -18,6 +18,13 @@ class JsonUnavailableError(RuntimeError):
     """Raised when an operation needs SQLite's JSON functions and they are missing."""
 
 
+class TableNotFoundError(AssertionError):
+    """Raised when a shelf or table opened with mode="r" doesn't exist.
+
+    It is an AssertionError because versions before 0.4.1 raised that.
+    """
+
+
 def _sql_literal(value) -> str:
     """Write a value as an SQL literal, for showing queries to people (queries bind values)."""
     if value is None:
@@ -279,8 +286,7 @@ class Connection:
     def _require_table(self, name: str, default: str, mode: str):
         """In a read-only mode, check the table exists, since it can't be created.
 
-        A missing name means the default table. Raises AssertionError, as earlier
-        versions did, but explicitly, so the check also runs under python -O.
+        A missing name means the default table.
         """
         if "w" in mode:
             return
@@ -288,13 +294,13 @@ class Connection:
         found = self._conn.execute(  # NOCASE: SQLite ignores case in table names
             "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ? COLLATE NOCASE", [name]).fetchone()
         if found is None:
-            raise AssertionError(f"no table {name!r} in this database, and mode={mode!r} can't create it")
+            raise TableNotFoundError(f"no table {name!r} in this database, and mode={mode!r} can't create it")
 
     def shelve(self, shelve_name: str = None, mode="rw", compresslevel: int = 6) -> "SqliteShelve":
         """A dict of pickled, compressed values.
 
         mode="r" opens an existing shelf read-only: a missing one raises
-        AssertionError, and writes raise sqlite3.OperationalError.
+        TableNotFoundError, and writes raise sqlite3.OperationalError.
         documents() and table() take the same modes.
 
         compresslevel: how hard gzip works on values this shelf stores, from 1
