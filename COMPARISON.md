@@ -45,7 +45,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 
 | | **sqlite-store** | **Yelp/sqlite3dbm** |
 |---|---|---|
-| Python | 3.6+ (tested on 3.10 and 3.13) | 2.5–2.7 only (does not import on Python 3) |
+| Python | 3.9+ (tested on 3.9 to 3.13) | 2.5–2.7 only (does not import on Python 3) |
 | Last updated | 2026 | 2011 |
 | Size | ~820 lines, one file | ~610 lines (`dbm.py` + `sshelve.py`) |
 | Design | `Connection` → `SqliteShelve[V]`, a typed `MutableMapping` | `SqliteMap` (dbm interface) wrapped by a `shelve.Shelf` subclass |
