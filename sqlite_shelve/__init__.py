@@ -237,8 +237,8 @@ class Connection:
             steps.append("  " * depth[node] + detail)
         return steps
 
-    def _write(self, sql: str, params=()):
-        """Run a write statement.
+    def _write(self, sql: str, params=(), cursor=None):
+        """Run a write statement, on the given cursor if there is one.
 
         If it fails while starting a new transaction (for example because
         another connection holds the write lock), roll that empty transaction
@@ -248,11 +248,33 @@ class Connection:
         """
         starting = not self._conn.in_transaction
         try:
-            return self._conn.execute(sql, params)
+            return (cursor or self._conn).execute(sql, params)
         except sqlite3.Error:
             if starting and self._conn.in_transaction:
                 self._conn.rollback()
             raise
+
+    def _write_many(self, sql: str, rows):
+        """Run a write statement once for each row of values, taking rows as they come.
+
+        If a row fails, or producing it does, the rows before it stay written, as
+        with separate _write calls. If nothing was written, the transaction that
+        executemany started is rolled back, for the reasons given in _write.
+        """
+        def in_transaction():
+            for row in rows:
+                if not self._conn.in_transaction:
+                    # producing the row called flush(), and executemany starts a
+                    # transaction only once: without one, each row is saved on its own
+                    self._conn.execute("BEGIN")
+                yield row
+
+        starting, before = not self._conn.in_transaction, self._conn.total_changes
+        try:
+            self._conn.executemany(sql, in_transaction())
+        finally:
+            if starting and self._conn.in_transaction and self._conn.total_changes == before:
+                self._conn.rollback()
 
     def _require_table(self, name: str, default: str, mode: str):
         """In a read-only mode, check the table exists, since it can't be created.
@@ -306,16 +328,19 @@ from typing import Any, Iterator, Mapping, MutableMapping, Optional, Tuple, Type
 V = TypeVar('V')
 
 class _Store:
-    """What shelves and tables share: every write goes through _write, which checks the mode."""
+    """What shelves and tables share: every write calls _check_writable first."""
     _conn_sh: "Connection"
     _mode: str
     table_name: str
 
-    def _write(self, sql: str, params=()):
+    def _check_writable(self):
         if "w" not in self._mode:
             raise sqlite3.OperationalError(
                 f"attempt to write to {self.table_name!r}, which was opened read-only with mode={self._mode!r}")
-        return self._conn_sh._write(sql, params)
+
+    def _write(self, sql: str, params=(), cursor=None):
+        self._check_writable()
+        return self._conn_sh._write(sql, params, cursor)
 
 
 class SqliteShelve(_Store, MutableMapping[str, V]):
@@ -363,6 +388,24 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
     def __setitem__(self, key: str, value: V):
         self._write(f"INSERT INTO {self._sql_name} (NAME, DATA) VALUES (?,?)",
                            [key, self._encode(value)])
+
+    def update(self, other=(), /, **more) -> None:
+        """Store every pair from a mapping, an iterable of pairs, or keyword arguments.
+
+        Faster than storing them one by one. If a value can't be stored, the
+        ones before it stay stored.
+        """
+        def rows():
+            if isinstance(other, Mapping) or hasattr(other, "keys"):
+                pairs = ((key, other[key]) for key in other.keys())
+            else:
+                pairs = other
+            for source in (pairs, more.items()):
+                for key, value in source:
+                    self._check_writable()
+                    yield key, self._encode(value)
+
+        self._conn_sh._write_many(f"INSERT INTO {self._sql_name} (NAME, DATA) VALUES (?,?)", rows())
 
     def _delete(self, where: str = "", params=()) -> int:
         """Delete the matching values, or all of them; returns how many were deleted."""
@@ -703,18 +746,32 @@ class Table(_Store):
 
     def append(self, row: Mapping) -> int:
         """Add a row and return its id. Keys not seen before become new columns."""
-        self._check_row(row)
-        self._add_columns(row.keys())
-        if not row:
-            return self._write(f"INSERT INTO {self._sql_name} DEFAULT VALUES").lastrowid
-        names = ", ".join(_quote(k) for k in row)
-        marks = ", ".join("?" for _ in row)
-        return self._write(f"INSERT INTO {self._sql_name} ({names}) VALUES ({marks})",
-                                    list(row.values())).lastrowid
+        return self.extend([row])[0]
 
     def extend(self, rows) -> list:
-        """Add several rows; return their ids."""
-        return [self.append(row) for row in rows]
+        """Add several rows; return their ids. Faster than calling append for each.
+
+        If a row can't be added, the ones before it stay added.
+        """
+        ids = []
+        columns: set = set()
+        keys, sql = None, ""
+        cursor = self._conn.cursor()
+        for row in rows:
+            self._check_row(row)
+            if tuple(row) != keys:  # rows with the same keys share one INSERT
+                keys = tuple(row)
+                if not columns.issuperset(keys):  # look columns up only for new keys, not for each row
+                    columns = self._add_columns(keys)
+                sql = self._insert_sql(keys)
+            ids.append(self._write(sql, list(row.values()), cursor).lastrowid)
+        return ids
+
+    def _insert_sql(self, keys) -> str:
+        if not keys:
+            return f"INSERT INTO {self._sql_name} DEFAULT VALUES"
+        names = ", ".join(_quote(k) for k in keys)
+        return f"INSERT INTO {self._sql_name} ({names}) VALUES ({', '.join('?' for _ in keys)})"
 
     # reading
     def _where(self, condition: Optional[Expr], existing: set, inline=False):

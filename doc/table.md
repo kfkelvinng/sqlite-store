@@ -39,7 +39,7 @@ with Connection() as conn:  # in memory, so each run starts empty
 | Operation | What it does |
 |---|---|
 | `t.append(row)` | Add a row from a dict and return its integer `id`. Keys not seen before become new columns. |
-| `t.extend(rows)` | Add several rows; returns their ids. |
+| `t.extend(rows)` | Add several rows; returns their ids. Much faster than calling `append` for each. |
 | `t[condition] = {"col": value}` | Update every matching row; new keys become new columns. |
 | `t[row_id] = {...}` | Update one row; `KeyError` if there's no such id. |
 | `del t[condition]` | Delete every matching row. |

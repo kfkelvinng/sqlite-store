@@ -515,3 +515,98 @@ def test_clear_on_an_empty_shelf_opened_read_only_raises():
         conn.shelve()
         with pytest.raises(sqlite3.OperationalError, match="read-only"):
             conn.shelve(mode="r").clear()
+
+
+# --- update() ------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind", ["shelve", "documents"])
+def test_update_takes_what_dict_update_takes(kind):
+    class HasKeys:
+        def keys(self):
+            return ["k"]
+
+        def __getitem__(self, key):
+            return key * 2
+
+    with ss.Connection() as conn:
+        s = getattr(conn, kind)()
+        assert s.update({"a": 1}, b=2) is None
+        s.update([("c", 3), ("c", 4)])  # the last value for a key wins
+        s.update(((k, 5) for k in "de"), e=6)
+        s.update(HasKeys())
+        s.update(other=7, self=8)
+        s.update({})
+        s.update()
+        assert dict(s) == {"a": 1, "b": 2, "c": 4, "d": 5, "e": 6, "k": "kk", "other": 7, "self": 8}
+        copy = getattr(conn, kind)("copy")
+        copy.update(s)
+        copy.update(copy)
+        assert dict(copy) == dict(s)
+        with pytest.raises(TypeError):
+            s.update(5)
+        with pytest.raises(ValueError):
+            s.update([("too", "many", "values")])
+
+
+@pytest.mark.parametrize("bad", [("bad", lambda: None), ((1, 2), "bad key")])
+def test_update_keeps_what_was_stored_before_a_bad_item(shelf, bad):
+    with pytest.raises(Exception):
+        shelf.update([("a", 1), ("b", 2), bad, ("c", 3)])
+    assert dict(shelf) == {"a": 1, "b": 2}
+
+
+def test_update_from_a_generator_that_reads_the_shelf(shelf):
+    def pairs():
+        yield "0", 1
+        for i in range(1, 10):
+            yield str(i), shelf[str(i - 1)] * 2
+    shelf.update(pairs())
+    assert shelf["9"] == 512
+
+
+def test_update_from_a_generator_that_flushes(db):
+    with ss.Connection(db) as a, ss.Connection(db) as b:
+        sa, sb = a.shelve(), b.shelve()
+
+        def pairs():
+            for i in range(6):
+                if i == 3:
+                    a.flush()
+                    assert len(sb) == 3
+                yield str(i), i
+        sa.update(pairs())
+        assert len(sb) == 3  # the ones after flush() wait for the next one
+        a.flush()
+        assert len(sb) == 6
+
+
+@pytest.mark.parametrize("write", [
+    lambda s: s.update({}),
+    lambda s: s.update([("k", lambda: None)]),
+], ids=["nothing", "unpicklable"])
+def test_update_that_stores_nothing_leaves_no_transaction(shelf, write):
+    try:
+        write(shelf)
+    except Exception:
+        pass
+    assert not shelf._conn.in_transaction
+
+
+def test_update_that_stores_nothing_keeps_earlier_unsaved_writes(shelf):
+    shelf["a"] = 1
+    shelf.update({})
+    with pytest.raises(Exception):
+        shelf.update(b=lambda: None)
+    assert dict(shelf) == {"a": 1}
+
+
+def test_update_waits_for_the_lock_and_rolls_back_cleanly(db):
+    with ss.Connection(db) as a, ss.Connection(db, timeout=0) as b:
+        sa, sb = a.shelve(), b.shelve()
+        sa["x"] = 1
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            sb.update(y=2)
+        assert not b._conn.in_transaction
+        a.flush()
+        sb.update(y=2)
+        assert dict(sb) == {"x": 1, "y": 2}
