@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" viewBox="0 0 900 420" role="img" aria-labelledby="title desc">
   <title id="title">How sqlite-store works</title>
-  <desc id="desc">Three ways to store data from Python code, all in one compressed SQLite file. conn.shelve() stores any pickle-able object, pickled and gzip-compressed. conn.documents() stores JSON documents you can query by field. conn.table() stores rows of columns queried with NumPy-style expressions compiled to SQL.</desc>
+  <desc id="desc">Three ways to store data from Python code, all in one SQLite file. conn.shelve() stores any pickle-able object, pickled and gzip-compressed. conn.documents() stores JSON documents you can query by field. conn.table() stores rows of columns queried with NumPy-style expressions compiled to SQL.</desc>
   <style>
     .bg { fill: #ffffff; }
     .card { fill: #f6f8fa; stroke: #d0d7de; }
@@ -31,7 +31,7 @@
 
   <!-- column headings -->
   <text class="text sans" x="30" y="36" font-size="16" font-weight="600">Your Python code</text>
-  <text class="text sans" x="530" y="36" font-size="16" font-weight="600">One compressed SQLite file</text>
+  <text class="text sans" x="530" y="36" font-size="16" font-weight="600">One SQLite file</text>
 
   <!-- left: three ways in -->
   <g>
@@ -115,10 +115,10 @@
   <!-- bottom: why -->
   <g class="sans" font-size="13">
     <rect class="pill" x="30" y="370" width="268" height="32" rx="16" stroke-width="1"/>
-    <text class="text" x="164" y="391" text-anchor="middle">56× smaller than Python's shelve</text>
+    <text class="text" x="164" y="391" text-anchor="middle">Shelves shrink text about 3.5×</text>
     <rect class="pill" x="316" y="370" width="268" height="32" rx="16" stroke-width="1"/>
-    <text class="text" x="450" y="391" text-anchor="middle">Crash-safe: flush() is on disk</text>
+    <text class="text" x="450" y="391" text-anchor="middle">flush() survives a crash</text>
     <rect class="pill" x="602" y="370" width="268" height="32" rx="16" stroke-width="1"/>
-    <text class="text" x="736" y="391" text-anchor="middle">Many processes share one file</text>
+    <text class="text" x="736" y="391" text-anchor="middle">Processes can share the file</text>
   </g>
 </svg>

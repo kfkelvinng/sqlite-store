@@ -1,0 +1,68 @@
+# Reference
+
+- [Requirements](#requirements)
+- [Connection options](#connection-options)
+- [Opening shelves and tables](#opening-shelves-and-tables)
+- [Errors to expect](#errors-to-expect)
+- [Limitations](#limitations)
+
+The operations of each store are in [json.md](json.md) and [table.md](table.md). A shelf has the same methods as a dict, plus [`acquire()`](acquire.md).
+
+## Requirements
+
+- **Python 3.9 or later,** and only its standard library.
+- **SQLite 3.24 or later** for `acquire()`, and **3.33 or later** to open stores read-only. Check with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
+- **SQLite's JSON functions** are optional. Without them, `documents().find()` filters in Python and `create_index()` isn't available ([json.md](json.md)).
+- **Type hints** are visible to type checkers from 0.2.3. mypy skips earlier releases with an `import-untyped` error.
+
+To get the latest code from GitHub, `pip install git+https://github.com/kfkelvinng/sqlite-store`, or drop the `sqlite_shelve` folder into your project.
+
+## Connection options
+
+| `Connection(...)` | Default | What it does |
+|---|---|---|
+| `path_str` | `":memory:"` | The database file, created if it doesn't exist. Without one, the store lives in memory and is gone when closed. |
+| `mode` | `"rw"` | `"r"` opens an existing file read-only; writes then raise `sqlite3.OperationalError`. |
+| `timeout` | `5.0` | Seconds to wait for another connection's write lock before raising `sqlite3.OperationalError("database is locked")`. |
+| `wal` | `True` | Puts file databases in write-ahead-log mode, so readers never block a writer's commit. The setting is stored in the file. Use `False` on network drives, where WAL doesn't work. Why and how: [WAL.md](WAL.md). |
+| `sql_json` | `None` | For document shelves: `None` uses SQLite's JSON functions when it has them, `False` always filters in Python, and `True` requires them. |
+| `log_sql` | `False` | Logs every statement to the `sqlite_shelve` logger at `DEBUG` level. |
+
+Writes are saved by `conn.flush()`, `conn.close()` or the end of a `with` block.
+
+## Opening shelves and tables
+
+Each method takes a name and an optional `mode`, and creates the table if it isn't there yet. Any non-empty string works as a name, such as `"my-data"`, except ones starting with `sqlite_`, which SQLite reserves. SQLite ignores upper and lower case in names. Use a different name for each one in a file.
+
+| Method | Name if you leave it out | What it opens |
+|---|---|---|
+| `conn.shelve(name, mode="rw")` | `SHELVE` | A dict of pickled, compressed values |
+| `conn.documents(name, mode="rw")` | `DOCUMENTS` | A dict of JSON documents you can query by field |
+| `conn.table(name, mode="rw")` | `ROWS` | Rows of columns you can query |
+
+`mode="r"` opens one shelf or table read-only: writing to it raises an error, and so does opening one that doesn't exist. Other shelves in the file, and the same shelf opened again without `mode="r"`, can still be written. To make the whole file read-only, use `Connection(path, mode="r")`.
+
+## Errors to expect
+
+| When | What's raised |
+|---|---|
+| Reading or deleting a key that isn't there | `KeyError` |
+| Another connection holds the write lock for longer than `timeout` | `sqlite3.OperationalError`: database is locked |
+| Opening a file that doesn't exist with `Connection(path, mode="r")` | `sqlite3.OperationalError`: unable to open database file |
+| Writing through a read-only connection, or opening a table that doesn't exist on one | `sqlite3.OperationalError`: attempt to write a readonly database |
+| Writing to a shelf or table opened with `mode="r"` | `sqlite3.OperationalError`, naming the shelf or table |
+| Opening a table that doesn't exist with `mode="r"`, as in `conn.shelve("name", mode="r")` | `AssertionError`, naming the missing table |
+| Opening a file that isn't a SQLite database | `sqlite3.DatabaseError`: file is not a database |
+| Storing a value that isn't JSON in a document shelve, or isn't a plain value in a table | `TypeError` |
+| Needing SQLite's JSON functions when it has none (`sql_json=True` or `create_index()`) | `JsonUnavailableError` |
+
+## Limitations
+
+- **Writes are saved in batches.** Nothing is on disk until `flush()` (or `acquire()`, which saves at once), so a crash loses the writes since the last one. There's no per-write commit option.
+- **No `writeback`.** Change a value, then assign it back, as in the [shelve example](../README.md#shelf-coming-from-pythons-shelve).
+- **One machine only.** Processes can share a file only on the same machine, because WAL mode needs memory they all share. On a network drive, pass `wal=False`, and don't let several processes use the file at once: SQLite's file locking is unreliable on many network file systems.
+- **Extra files while open.** A file database gets `-wal` and `-shm` files next to it, which SQLite removes when the last connection closes. To back up or copy a store, close every connection first, or copy all three files together. More in [WAL.md](WAL.md).
+- **One connection per thread.** A `Connection` has no locking of its own, so don't use one from several threads at once. Separate connections and processes can share a file.
+- **Not a cache manager.** There's no expiry, size limit or eviction; [diskcache](https://github.com/grantjenks/python-diskcache) has those.
+- **Tables hold plain values:** `int`, `float`, `str`, `bytes`, `bool` and `None`. Put other objects in a shelve.
+- **Compression takes most of the time when filling a shelf.** `update()` batches its SQL, but each value is still pickled and gzip-compressed. Document shelves and tables skip that, so they fill faster.

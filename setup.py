@@ -14,7 +14,8 @@ def long_description() -> str:
     text = (HERE / "README.md").read_text(encoding="utf-8")
     raw = "https://raw.githubusercontent.com/kfkelvinng/sqlite-store/main/"
     text = re.sub(r"(!\[[^\]]*\]\()(?!https?://)([^)\s]+)\)", lambda m: f"{m[1]}{raw}{m[2]})", text)
-    text = re.sub(r"(?<!!)(\[[^\]]*\]\()(?!https?://|#|mailto:)([^)\s]+)\)",
+    text = re.sub(r"(?<!!)(\[[^\]]*\]\()#", lambda m: f"{m[1]}{REPO}#", text)  # PyPI's headings have no anchors
+    text = re.sub(r"(?<!!)(\[[^\]]*\]\()(?!https?://|mailto:)([^)\s]+)\)",
                   lambda m: f"{m[1]}{REPO}/blob/main/{m[2]})", text)
     return text
 
@@ -22,8 +23,8 @@ def long_description() -> str:
 setup(
     name="sqlite-store",
     version=VERSION,
-    description="A Python dict in a compressed SQLite file, plus JSON documents and "
-                "schema-less tables with NumPy-style queries",
+    description="Keep Python objects, JSON documents and queryable rows in one "
+                "SQLite file, using only the standard library",
     long_description=long_description(),
     long_description_content_type="text/markdown",
     url=REPO,

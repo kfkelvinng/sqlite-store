@@ -4,45 +4,74 @@
 [![Python](https://img.shields.io/pypi/pyversions/sqlite-store)](https://pypi.org/project/sqlite-store/)
 [![Tests](https://github.com/kfkelvinng/sqlite-store/actions/workflows/tests.yml/badge.svg)](https://github.com/kfkelvinng/sqlite-store/actions/workflows/tests.yml)
 
-![Your Python code stores objects with conn.shelve(), JSON documents with conn.documents() and rows with conn.table(), all in one compressed SQLite file](doc/overview.svg)
+**Keep Python objects, JSON documents and queryable rows in one SQLite file.** For scripts, notebooks and data pipelines that need to save their work without setting up a database. Standard library only.
 
-**A Python dict that lives in a compressed SQLite file, plus JSON documents and tables you can query.** Store any pickle-able object, resume long jobs after a crash, look documents up by field, and filter rows NumPy-style in SQL. One file, standard library only. Comes with:
-- **A drop-in dict:** `[]`, `in`, `len`, `get`, `update`, iteration, and `SqliteShelve[T]` type hints.
-- **Compressed on disk:** every value is pickled, then gzip-compressed. In a test with segmentation masks and HTML pages, the file was 56x smaller than Python's `shelve`.
-- **Anything pickle can store:** NumPy arrays, PyTorch tensors, dataclasses, datetimes, sets and bytes.
-- **Resumable:** whatever you `flush()` survives a crash, so a rerun skips finished work ([example](doc/shelve_cache.md)).
-- **Many shelves in one file:** keep several named shelves, document shelves and tables side by side.
-- **Shared between processes:** several processes on one machine can use the file at once, and `acquire()` lets exactly one of them claim a key ([example](doc/acquire.md)).
-- **JSON documents:** look values up by field with `find()`, with indexes when SQLite supports JSON.
-- **Tables without a schema:** rows of columns queried NumPy-style, like `t[(t.x > t.y) & (t.x > 3)]`, run as SQL; `explain()` shows the SQL and whether an index is used.
-
-```python
-from sqlite_shelve import Connection
-
-with Connection("store.db") as conn:
-    conn.shelve()["answer"] = {"value": 42}  # pickled, compressed, saved when the block ends
-
-with Connection("store.db") as conn:
-    print(conn.shelve()["answer"])            # {'value': 42}, read back from the file
-```
-
-## Install
+![Your Python code stores objects with conn.shelve(), JSON documents with conn.documents() and rows with conn.table(), all in one SQLite file](doc/overview.svg)
 
 ```
 pip install sqlite-store
 ```
 
-The package is `sqlite-store`, but the module you import is `sqlite_shelve`:
-
 ```python
-from sqlite_shelve import Connection
+from sqlite_shelve import Connection  # the package is sqlite-store, the module is sqlite_shelve
+
+with Connection("store.db") as conn:  # one file; everything is saved when the block ends
+    cache = conn.shelve("cache")          # a dict for any Python object
+    cache["page-1"] = {"tags": {"new"}, "size": (3, 4)}
+    print(cache["page-1"])                # {'tags': {'new'}, 'size': (3, 4)}
+
+    people = conn.documents("people")     # a dict of JSON you can search
+    people["bob"] = {"age": 25, "city": "LDN"}
+    print(dict(people.find(city="LDN")))  # {'bob': {'age': 25, 'city': 'LDN'}}
+
+    runs = conn.table("runs")             # rows you can query, with no schema to declare
+    runs.extend([{"model": "a", "loss": 0.31}, {"model": "b", "loss": 0.12}])
+    print({run["model"] for run in runs[runs.loss < 0.2]})  # {'b'}
 ```
 
-It needs Python 3.9 or later and only the standard library. Its SQLite needs to be 3.24 or later for `acquire()`, and 3.33 or later to open stores read-only; check with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`. To get the latest code from GitHub, `pip install git+https://github.com/kfkelvinng/sqlite-store`, or drop the `sqlite_shelve` folder into your project.
+## Which one do I use?
+
+| | Shelf | Documents | Table |
+|---|---|---|---|
+| Open it with | `conn.shelve(name)` | `conn.documents(name)` | `conn.table(name)` |
+| Works like | a dict | a dict | a list of rows |
+| Holds | anything pickle can store: NumPy arrays, dataclasses, sets | JSON: dicts, lists, text, numbers | rows of plain values |
+| Look things up by | key | key, or equal fields | any condition, such as `t.x > t.y` |
+| Compressed | yes, gzip | no | no |
+| Safe to open from someone else | **no**, it uses pickle | yes | yes |
+| Good for | caching slow results, scraped pages | configs, API responses | logs, metrics, experiment results |
+| Learn more | [example](#shelf-coming-from-pythons-shelve) | [example](#documents-query-json), [json.md](doc/json.md) | [example](#table-query-rows), [table.md](doc/table.md) |
+
+One file can hold many of each, under different names.
+
+## Is it right for you?
+
+**Use it when** you have one machine and want to:
+- save results as you go, so a script that crashes [picks up where it left off](doc/shelve_cache.md)
+- store text-heavy data, such as HTML, in less space
+- split jobs between a few [worker processes](doc/acquire.md)
+- mix objects, JSON and rows without running a database server
+
+**Look elsewhere when** you need:
+
+| Need | Try |
+|---|---|
+| A cache with expiry or size limits, or one used by many threads | [diskcache](https://github.com/grantjenks/python-diskcache) |
+| A plain persistent dict that writes large values as fast as possible | [sqlitedict](https://github.com/piskvorky/sqlitedict) |
+| Joins, foreign keys, migrations or full SQL | `sqlite3`, [sqlite-utils](https://github.com/simonw/sqlite-utils) or an ORM |
+| Several machines writing at once | a database server, such as PostgreSQL |
+
+**Know before you start:**
+- **Nothing is saved until `flush()`,** `close()` or the end of a `with` block. A crash loses the writes since then.
+- **Only open shelves you trust.** Shelf values are unpickled when they're read, and unpickling untrusted data can run arbitrary code, as with Python's own `shelve`. Documents and tables never unpickle.
+- **Use one connection per thread.** Separate processes on one machine can share a file.
+- **It's young.** The API can still change between 0.x releases; the [release notes](https://github.com/kfkelvinng/sqlite-store/releases) say when it does.
+
+The rest are in [Limitations](doc/reference.md#limitations).
 
 ## Usage
 
-### Coming from Python's `shelve`
+### Shelf: coming from Python's `shelve`
 
 The [example from Python's `shelve` docs](https://docs.python.org/3/library/shelve.html#example), line for line. The API is the same; the difference is on disk.
 
@@ -74,14 +103,14 @@ with Connection("store.db") as conn:  # open: one SQLite file, no suffixes added
 # Leaving the with block saves and closes the file (or call conn.flush() / conn.close())
 ```
 
-**Smaller files.** Every value is gzip-compressed before it's written. The same data, saved with Python 3.11 on Windows:
+**How much smaller?** Every value is pickled, then gzip-compressed. What that saves depends on the data:
 
-| 100 segmentation masks (512×512 `uint8`) + 100 HTML pages | On disk |
-|---|---|
-| Python's `shelve` (`dbm.dumb` backend, 3 files) | 28.6 MB |
-| sqlite-store (1 file) | 0.51 MB, **56x smaller** |
-
-The test data is synthetic; real data usually compresses less, and data that's already compressed (JPEG, PNG bytes) barely shrinks. Python's `shelve` also has a `writeback=True` mode; sqlite-store doesn't, so reassign a value after changing it, as above.
+| Stored in a shelf | Pickled | File on disk | |
+|---|---|---|---|
+| Python source files (167 from the standard library) | 4.68 MB | 1.35 MB | **3.5x smaller** |
+| Segmentation masks (100 synthetic, 512×512 `uint8`) | 26.2 MB | 0.26 MB | 100x smaller: large flat areas |
+| Random bytes, like JPEG or PNG data (100 × 100 KB) | 10.0 MB | 10.1 MB | no change |
+| Tiny dicts (10,000) | 0.59 MB | 1.00 MB | larger: each value is too small to compress |
 
 **Type hints.** Annotate a shelve with its value type, and type checkers such as mypy check what you store and read:
 
@@ -95,13 +124,9 @@ with Connection("store.db") as conn:
     # prices["pear"] = "cheap"  # a type checker flags this: a str isn't a float
 ```
 
-The hint is only for type checkers: at runtime, any pickle-able value is stored. Releases up to 0.2.2 don't mark themselves as typed, so mypy skips them with an `import-untyped` error; upgrade to get the hints.
+The hint is only for type checkers: at runtime, any pickle-able value is stored.
 
-**Only open files you trust.** Shelve values are unpickled when they're read, and unpickling data from an untrusted source can run arbitrary code, as with Python's own `shelve` and `pickle`. Document shelves and tables store JSON and plain SQL values, and never unpickle.
-
-**Caching example:** [shelve_cache.md](doc/shelve_cache.md) caches the preprocessing in a PyTorch `Dataset` and resumes after a crash.
-
-### Share work between processes
+### Shelf: share work between processes
 
 `acquire(key, value)` stores the value only if the key isn't there yet, and saves at once. It returns `True` for exactly one caller, even across processes, so workers can claim jobs from a shared file and skip the ones already taken.
 
@@ -121,7 +146,7 @@ with Connection("store.db") as a, Connection("store.db") as b:
 
 More in [acquire.md](doc/acquire.md): four worker processes sharing a job list, and what happens when a worker crashes.
 
-### Query JSON documents
+### Documents: query JSON
 
 Document shelves store values as JSON text, so you can find them by field. They use SQLite's JSON functions and indexes when available, and filter in Python when not.
 
@@ -145,7 +170,7 @@ with Connection("store.db") as conn:
 
 More in [json.md](doc/json.md): every supported operation, indexes, and how it works without JSON support.
 
-### Query tables
+### Table: query rows
 
 Tables store rows of named columns, and you query them with NumPy-style expressions that run as SQL. There's no schema to declare: a column appears the first time a row uses it.
 
@@ -192,55 +217,9 @@ with Connection() as conn:
 
 `trace()` also logs each statement with Python's `logging`, and `trace(explain=True)` adds each query's plan. More in [table.md](doc/table.md#seeing-the-sql-that-runs).
 
-## Connection options
+## Reference
 
-| `Connection(...)` | Default | What it does |
-|---|---|---|
-| `path_str` | `":memory:"` | The database file, created if it doesn't exist. Without one, the store lives in memory and is gone when closed. |
-| `mode` | `"rw"` | `"r"` opens an existing file read-only; writes then raise `sqlite3.OperationalError`. |
-| `timeout` | `5.0` | Seconds to wait for another connection's write lock before raising `sqlite3.OperationalError("database is locked")`. |
-| `wal` | `True` | Puts file databases in write-ahead-log mode, so readers never block a writer's commit. The setting is stored in the file. Use `False` on network drives, where WAL doesn't work. Why and how: [WAL.md](doc/WAL.md). |
-| `sql_json` | `None` | For document shelves: `None` uses SQLite's JSON functions when it has them, `False` always filters in Python, and `True` requires them. |
-| `log_sql` | `False` | Logs every statement to the `sqlite_shelve` logger at `DEBUG` level. |
-
-Writes are saved by `conn.flush()`, `conn.close()` or the end of a `with` block.
-
-### Opening shelves and tables
-
-Each method takes a name and an optional `mode`, and creates the table if it isn't there yet. Any non-empty string works as a name, such as `"my-data"`, except ones starting with `sqlite_`, which SQLite reserves. SQLite ignores upper and lower case in names. Use a different name for each one in a file.
-
-| Method | Name if you leave it out | What it opens |
-|---|---|---|
-| `conn.shelve(name, mode="rw")` | `SHELVE` | A dict of pickled, compressed values |
-| `conn.documents(name, mode="rw")` | `DOCUMENTS` | A dict of JSON documents you can query by field |
-| `conn.table(name, mode="rw")` | `ROWS` | Rows of columns you can query |
-
-`mode="r"` opens one shelf or table read-only: writing to it raises an error, and so does opening one that doesn't exist. Other shelves in the file, and the same shelf opened again without `mode="r"`, can still be written. To make the whole file read-only, use `Connection(path, mode="r")`.
-
-## Errors to expect
-
-| When | What's raised |
-|---|---|
-| Reading or deleting a key that isn't there | `KeyError` |
-| Another connection holds the write lock for longer than `timeout` | `sqlite3.OperationalError`: database is locked |
-| Opening a file that doesn't exist with `Connection(path, mode="r")` | `sqlite3.OperationalError`: unable to open database file |
-| Writing through a read-only connection, or opening a table that doesn't exist on one | `sqlite3.OperationalError`: attempt to write a readonly database |
-| Writing to a shelf or table opened with `mode="r"` | `sqlite3.OperationalError`, naming the shelf or table |
-| Opening a table that doesn't exist with `mode="r"`, as in `conn.shelve("name", mode="r")` | `AssertionError`, naming the missing table |
-| Opening a file that isn't a SQLite database | `sqlite3.DatabaseError`: file is not a database |
-| Storing a value that isn't JSON in a document shelve, or isn't a plain value in a table | `TypeError` |
-| Needing SQLite's JSON functions when it has none (`sql_json=True` or `create_index()`) | `JsonUnavailableError` |
-
-## Limitations
-
-- **Writes are saved in batches.** Nothing is on disk until `flush()` (or `acquire()`, which saves at once), so a crash loses the writes since the last one. There's no per-write commit option.
-- **No `writeback`.** Change a value, then assign it back, as in the shelve example.
-- **One machine only.** Processes can share a file only on the same machine, because WAL mode needs memory they all share. On a network drive, pass `wal=False`, and don't let several processes use the file at once: SQLite's file locking is unreliable on many network file systems.
-- **Extra files while open.** A file database gets `-wal` and `-shm` files next to it, which SQLite removes when the last connection closes. To back up or copy a store, close every connection first, or copy all three files together. More in [WAL.md](doc/WAL.md).
-- **One connection per thread.** A `Connection` has no locking of its own, so don't use one from several threads at once. Separate connections and processes can share a file.
-- **Not a cache manager.** There's no expiry, size limit or eviction; [diskcache](https://github.com/grantjenks/python-diskcache) has those.
-- **Tables hold plain values:** `int`, `float`, `str`, `bytes`, `bool` and `None`. Put other objects in a shelve.
-- **Compression takes most of the time when filling a shelf.** `update()` batches its SQL, but each value is still pickled and gzip-compressed. Document shelves and tables skip that, so they fill faster.
+[reference.md](doc/reference.md) has the `Connection` options, how names and `mode="r"` work, the errors to expect, the requirements and every limitation.
 
 ## Comparison
 
