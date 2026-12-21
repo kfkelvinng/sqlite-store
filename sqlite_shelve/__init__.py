@@ -263,18 +263,25 @@ class Connection:
         if "w" in mode:
             return
         name = default if name is None else name
-        tables = {row[1] for row in self.sqlite_schema() if row[0] == "table"}
-        if name not in tables:
+        found = self._conn.execute(  # NOCASE: SQLite ignores case in table names
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ? COLLATE NOCASE", [name]).fetchone()
+        if found is None:
             raise AssertionError(f"no table {name!r} in this database, and mode={mode!r} can't create it")
 
     def shelve(self, shelve_name: str = None, mode="rw") -> "SqliteShelve":
+        """A dict of pickled, compressed values.
+
+        mode="r" opens an existing shelf read-only: a missing one raises
+        AssertionError, and writes raise sqlite3.OperationalError.
+        documents() and table() take the same modes.
+        """
         self._require_table(shelve_name, SqliteShelve._default_table, mode)
-        return SqliteShelve(self, table_name=shelve_name)
+        return SqliteShelve(self, table_name=shelve_name, mode=mode)
 
     def documents(self, shelve_name: str = None, mode="rw") -> "JsonShelve":
         """A shelve whose values are stored as JSON text and can be queried with find()."""
         self._require_table(shelve_name, JsonShelve._default_table, mode)
-        return JsonShelve(self, table_name=shelve_name)
+        return JsonShelve(self, table_name=shelve_name, mode=mode)
 
     def table(self, table_name: str = None, mode="rw") -> "Table":
         """A table of rows with columns, queried with expressions: t[(t.x > t.y) & (t.x > 3)].
@@ -282,7 +289,7 @@ class Connection:
         Columns are added the first time a row has a new key; no schema is needed.
         """
         self._require_table(table_name, Table._default_table, mode)
-        return Table(self, table_name=table_name)
+        return Table(self, table_name=table_name, mode=mode)
 
     def sqlite_schema(self):
         return self._conn.execute("SELECT * from sqlite_schema").fetchall()
@@ -298,18 +305,33 @@ from typing import Any, Iterator, Mapping, MutableMapping, Optional, Tuple, Type
 
 V = TypeVar('V')
 
-class SqliteShelve(MutableMapping[str, V]):
+class _Store:
+    """What shelves and tables share: every write goes through _write, which checks the mode."""
+    _conn_sh: "Connection"
+    _mode: str
+    table_name: str
+
+    def _write(self, sql: str, params=()):
+        if "w" not in self._mode:
+            raise sqlite3.OperationalError(
+                f"attempt to write to {self.table_name!r}, which was opened read-only with mode={self._mode!r}")
+        return self._conn_sh._write(sql, params)
+
+
+class SqliteShelve(_Store, MutableMapping[str, V]):
     _default_table = "SHELVE"
     _data_type = "BLOB"
 
-    def __init__(self, _conn_sh: "Connection", table_name: str = None):
+    def __init__(self, _conn_sh: "Connection", table_name: str = None, mode: str = "rw"):
+        self._mode = mode
         self.table_name = self._default_table if table_name is None else table_name
         self._sql_name = _quote(self.table_name)
         self._conn = _conn_sh._conn
         self._conn_sh = _conn_sh
-        self._conn_sh._write(
-            f"CREATE TABLE IF NOT EXISTS {self._sql_name} "
-            f"(NAME TEXT PRIMARY KEY ON CONFLICT REPLACE, DATA {self._data_type})")
+        if "w" in mode:
+            self._write(
+                f"CREATE TABLE IF NOT EXISTS {self._sql_name} "
+                f"(NAME TEXT PRIMARY KEY ON CONFLICT REPLACE, DATA {self._data_type})")
 
     def __enter__(self):
         return self
@@ -339,12 +361,12 @@ class SqliteShelve(MutableMapping[str, V]):
         return pickle.loads(bz2.decompress(blb))
 
     def __setitem__(self, key: str, value: V):
-        self._conn_sh._write(f"INSERT INTO {self._sql_name} (NAME, DATA) VALUES (?,?)",
+        self._write(f"INSERT INTO {self._sql_name} (NAME, DATA) VALUES (?,?)",
                            [key, self._encode(value)])
 
     def __delitem__(self, key: str):
         starting = not self._conn.in_transaction
-        if self._conn_sh._write(f"DELETE from {self._sql_name} where NAME=(?)", [key]).rowcount == 0:
+        if self._write(f"DELETE from {self._sql_name} where NAME=(?)", [key]).rowcount == 0:
             if starting and self._conn.in_transaction:
                 # Nothing was deleted: release the write lock this statement took
                 # rather than holding it, empty, until the next flush()
@@ -365,7 +387,7 @@ class SqliteShelve(MutableMapping[str, V]):
         Commits immediately (along with any earlier unflushed writes on this
         connection), so other connections and processes see the claim at once.
         """
-        acquired = self._conn_sh._write(
+        acquired = self._write(
             f"INSERT INTO {self._sql_name} (NAME, DATA) VALUES (?,?) ON CONFLICT DO NOTHING",
             [key, self._encode(value)]).rowcount == 1
         self._conn_sh.flush()
@@ -495,7 +517,7 @@ class JsonShelve(SqliteShelve[Any]):
                 f"Can't index {field!r}: {reason}. find() still works here by filtering in Python, "
                 f"without an index. For indexes, {fix}.")
         name = f"{self.table_name}__{re.sub(r'[^0-9A-Za-z_]', '_', field)}"
-        self._conn_sh._write(f"CREATE INDEX IF NOT EXISTS {_quote(name)} ON {self._sql_name}"
+        self._write(f"CREATE INDEX IF NOT EXISTS {_quote(name)} ON {self._sql_name}"
                              f"(json_extract(DATA, '{path}'))")
         return name
 
@@ -621,7 +643,7 @@ class _Op(Expr):
         return self.template.format(*parts), params
 
 
-class Table:
+class Table(_Store):
     """Rows of named columns in one SQLite table, with NumPy-style queries.
 
     t.append({"x": 5, "y": 2}); t[(t.x > t.y) & (t.x > 3)]
@@ -630,12 +652,14 @@ class Table:
     """
     _default_table = "ROWS"
 
-    def __init__(self, _conn_sh: "Connection", table_name: str = None):
+    def __init__(self, _conn_sh: "Connection", table_name: str = None, mode: str = "rw"):
+        self._mode = mode
         self.table_name = self._default_table if table_name is None else table_name
         self._sql_name = _quote(self.table_name)
         self._conn_sh = _conn_sh
         self._conn = _conn_sh._conn
-        self._conn_sh._write(f'CREATE TABLE IF NOT EXISTS {self._sql_name} ("id" INTEGER PRIMARY KEY)')
+        if "w" in mode:
+            self._write(f'CREATE TABLE IF NOT EXISTS {self._sql_name} ("id" INTEGER PRIMARY KEY)')
 
     # columns
     @property
@@ -651,7 +675,7 @@ class Table:
         existing = self._all_columns()
         for name in names:
             if name not in existing:
-                self._conn_sh._write(f"ALTER TABLE {self._sql_name} ADD COLUMN {_quote(name)}")
+                self._write(f"ALTER TABLE {self._sql_name} ADD COLUMN {_quote(name)}")
                 existing.add(name)
         return existing
 
@@ -673,10 +697,10 @@ class Table:
         self._check_row(row)
         self._add_columns(row.keys())
         if not row:
-            return self._conn_sh._write(f"INSERT INTO {self._sql_name} DEFAULT VALUES").lastrowid
+            return self._write(f"INSERT INTO {self._sql_name} DEFAULT VALUES").lastrowid
         names = ", ".join(_quote(k) for k in row)
         marks = ", ".join("?" for _ in row)
-        return self._conn_sh._write(f"INSERT INTO {self._sql_name} ({names}) VALUES ({marks})",
+        return self._write(f"INSERT INTO {self._sql_name} ({names}) VALUES ({marks})",
                                     list(row.values())).lastrowid
 
     def extend(self, rows) -> list:
@@ -749,7 +773,7 @@ class Table:
         self._add_columns(columns)
         name = f"{self.table_name}__" + "__".join(re.sub(r"[^0-9A-Za-z_]", "_", c) for c in columns)
         cols = ", ".join(_quote(c) for c in columns)
-        self._conn_sh._write(f"CREATE INDEX IF NOT EXISTS {_quote(name)} ON {self._sql_name} ({cols})")
+        self._write(f"CREATE INDEX IF NOT EXISTS {_quote(name)} ON {self._sql_name} ({cols})")
         return name
 
     def __enter__(self):
@@ -853,11 +877,11 @@ class Selection:
         existing = t._add_columns(values.keys())
         sets = ", ".join(f"{_quote(k)} = ?" for k in values)
         where, params = t._where(self._condition, existing)
-        return t._conn_sh._write(f"UPDATE {t._sql_name} SET {sets}{where}",
+        return t._write(f"UPDATE {t._sql_name} SET {sets}{where}",
                                  list(values.values()) + params).rowcount
 
     def delete(self) -> int:
         """Delete every matching row; returns how many were deleted."""
         t = self._table
         where, params = t._where(self._condition, t._all_columns())
-        return t._conn_sh._write(f"DELETE FROM {t._sql_name}{where}", params).rowcount
+        return t._write(f"DELETE FROM {t._sql_name}{where}", params).rowcount
