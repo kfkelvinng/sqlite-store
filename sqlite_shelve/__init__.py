@@ -57,8 +57,11 @@ class Statement:
 
     @property
     def uses_index(self) -> bool:
-        """True if a step of the plan uses an index or looks rows up by id."""
-        return any(re.search(r"\bUSING\b.*\b(INDEX|PRIMARY KEY)\b", step) for step in self.plan or [])
+        """True if a step of the plan uses an index or looks rows up by id.
+
+        An AUTOMATIC index doesn't count: SQLite builds it for one query, because a real one is missing.
+        """
+        return any(re.search(r"\bUSING\b(?! AUTOMATIC\b).*\b(INDEX|PRIMARY KEY)\b", step) for step in self.plan or [])
 
     def __str__(self):
         lines = [self.sql]
@@ -616,8 +619,15 @@ class Expr:
     __hash__ = None
 
     def _compile(self, columns, inline=False) -> Tuple[str, list]:
-        """SQL for this expression and its bound values; with inline, values are written into the SQL."""
+        """SQL for this expression and its bound values; with inline, values are written into the SQL.
+
+        columns is the set of columns in the table, or a _JoinScope in a join.
+        """
         raise NotImplementedError
+
+    def _leaves(self) -> Iterator["Expr"]:
+        """The columns in this expression."""
+        return iter(())
 
     def __bool__(self):
         raise TypeError(
@@ -675,11 +685,18 @@ class Expr:
 
 
 class _Col(Expr):
-    def __init__(self, name: str):
+    def __init__(self, name: str, store: Optional["Table"] = None):
         _quote(name)
         self.name = name
+        self.store = store  # only joins use it: a query on one table reads every column from that table
+
+    def _leaves(self):
+        yield self
 
     def _compile(self, columns, inline=False):
+        if isinstance(columns, _JoinScope):
+            alias, columns = columns[self.store]
+            return (f"{alias}.{_quote(self.name)}" if self.name in columns else "NULL"), []
         # a column no row has set yet reads as NULL, like a missing value
         return (_quote(self.name) if self.name in columns else "NULL"), []
 
@@ -693,6 +710,11 @@ class _Op(Expr):
         for o in operands:
             if not isinstance(o, Expr):
                 _check_value(o, "query value")
+
+    def _leaves(self):
+        for o in self.operands:
+            if isinstance(o, Expr):
+                yield from o._leaves()
 
     def _compile(self, columns, inline=False):
         parts, params = [], []
@@ -779,7 +801,7 @@ class Table(_Store):
     def __getattr__(self, name: str) -> Expr:
         if name.startswith("_"):
             raise AttributeError(name)
-        return _Col(name)
+        return _Col(name, self)
 
     def __setattr__(self, name: str, value):
         # without this, t.x = 1 would change no rows and hide the column x
@@ -849,7 +871,7 @@ class Table(_Store):
     def __getitem__(self, key):
         """t["x"]: a column. t[condition]: the matching rows. t[5]: the row with id 5."""
         if isinstance(key, str):
-            return _Col(key)
+            return _Col(key, self)
         if isinstance(key, Expr):
             return Selection(self, key)
         if isinstance(key, int) and not isinstance(key, bool):
@@ -891,6 +913,14 @@ class Table(_Store):
     def limit(self, count: int) -> "Selection":
         """The first count rows. See Selection.limit."""
         return Selection(self, None).limit(count)
+
+    def join(self, other: "Table", on: Expr, how: str = "inner") -> "Join":
+        """Match these rows with rows of another table: orders.join(users, orders.user == users.uid).
+
+        Gives pairs of rows. how="left" also keeps rows with no match, paired with None.
+        To join a table to itself, open it twice. See Join.
+        """
+        return Join([self], [], None).join(other, on, how)
 
     def max(self, column):
         """The largest value of a column, or of an expression such as t.x + t.y. See Selection.max."""
@@ -1066,3 +1096,155 @@ class Selection:
         t = self._table
         where, params = t._where(self._filter(), t._all_columns())
         return t._write(f"DELETE FROM {t._sql_name}{where}", params).rowcount
+
+
+class _JoinScope:
+    """How each table in a join is named in its SQL, and which columns it has."""
+
+    def __init__(self, stores):
+        self._entries = []
+        used = set()
+        for store in stores:
+            alias, n = store.table_name, 2
+            while alias.lower() in used:  # a table joined to itself
+                alias, n = f"{store.table_name}_{n}", n + 1
+            used.add(alias.lower())
+            self._entries.append((store, _quote(alias), ["id"] + store.columns))
+
+    def __iter__(self):
+        return iter(self._entries)
+
+    def __getitem__(self, store):
+        for s, alias, columns in self._entries:
+            if s is store:
+                return alias, columns
+        raise ValueError(f"{store.table_name!r} isn't part of this join")
+
+
+class Join:
+    """Rows of two or more tables that match each other, as tuples. Nothing runs until you use it.
+
+    for order, user in orders.join(users, orders.user == users.uid)[users.city == "HK"]: ...
+    Pairs are in id order of the first table, then of the second.
+    """
+
+    def __init__(self, stores: list, ons: list, condition: Optional[Expr]):
+        self._stores, self._ons, self._condition = stores, ons, condition
+
+    def __setattr__(self, name: str, value):
+        if name.startswith("_"):
+            return super().__setattr__(name, value)
+        raise AttributeError(f"can't set {name!r} through a join, which covers several tables; "
+                             f"assign to one table instead, as in t[condition].{name} = value")
+
+    def _check(self, expr, what: str) -> Expr:
+        """expr, if it is an expression over the tables in this join."""
+        if not isinstance(expr, Expr):
+            raise TypeError(f"{what} must be an expression, such as orders.user == users.uid, not {expr!r}")
+        for leaf in expr._leaves():
+            if any(leaf.store is s for s in self._stores):
+                continue
+            name = leaf.store.table_name
+            if any(name == s.table_name for s in self._stores):
+                raise ValueError(f"this column of {name!r} comes from another conn.table({name!r}) object; "
+                                 "use the one that was joined")
+            raise ValueError(f"{name!r} isn't part of this join")
+        return expr
+
+    def join(self, other: Table, on: Expr, how: str = "inner") -> "Join":
+        """Match with one more table, which adds an item to each tuple. See Table.join."""
+        if not isinstance(other, Table):
+            raise TypeError(f"join() needs a table from conn.table(), not {other!r}")
+        if how not in ("inner", "left"):
+            raise ValueError(f'how must be "inner" or "left", not {how!r}')
+        if any(other is s for s in self._stores):
+            raise ValueError(f"{other.table_name!r} is already in this join; to join a table to itself, "
+                             "open it twice: a, b = conn.table(name), conn.table(name)")
+        if other._conn_sh is not self._stores[0]._conn_sh:
+            raise ValueError("both sides of a join must come from the same Connection")
+        if self._condition is not None:
+            raise ValueError("join every table first, then filter with [condition]")
+        joined = Join(self._stores + [other], self._ons, None)
+        joined._ons = self._ons + [(joined._check(on, "on"), how)]
+        return joined
+
+    def __getitem__(self, condition: Expr) -> "Join":
+        """join[condition]: only the matches where the condition is true. It can use every table's columns."""
+        self._check(condition, "a join's condition")
+        if self._condition is not None:
+            condition = self._condition & condition
+        return Join(self._stores, self._ons, condition)
+
+    def _from(self, scope: _JoinScope, inline=False) -> Tuple[str, list]:
+        """The FROM and WHERE clauses, and their values."""
+        sql, params = "", []
+        for i, (store, alias, _) in enumerate(scope):
+            source = store._sql_name if alias == store._sql_name else f"{store._sql_name} AS {alias}"
+            if i == 0:
+                sql = f" FROM {source}"
+                continue
+            on, how = self._ons[i - 1]
+            on_sql, p = on._compile(scope, inline)
+            sql += f" {'LEFT JOIN' if how == 'left' else 'JOIN'} {source} ON {on_sql}"
+            params += p
+        if self._condition is not None:
+            where, p = self._condition._compile(scope, inline)
+            sql += f" WHERE {where}"
+            params += p
+        return sql, params
+
+    def _select(self, scope: _JoinScope, exprs=None, inline=False) -> Tuple[str, list]:
+        """The SELECT for these expressions, or for every column of every table, and its values."""
+        params: list = []
+        if exprs is None:
+            parts = [f"{alias}.{_quote(c)}" for _, alias, columns in scope for c in columns]
+        else:
+            parts = []
+            for expr in exprs:
+                part, p = expr._compile(scope, inline)
+                parts.append(part)
+                params += p
+        source, p = self._from(scope, inline)
+        # + keeps SQLite from choosing its plan to suit the order, which can mean not using an index
+        order = ", ".join(f'+{alias}."id"' for _, alias, _ in scope)
+        return f"SELECT {', '.join(parts)}{source} ORDER BY {order}", params + p
+
+    def _execute(self, sql: str, params: list) -> sqlite3.Cursor:
+        return self._stores[0]._conn.execute(sql, params)
+
+    def __iter__(self) -> Iterator[tuple]:
+        scope = _JoinScope(self._stores)
+        slices, start = [], 0
+        for _, _, columns in scope:
+            slices.append((columns, start, start + len(columns)))
+            start += len(columns)
+        # a table's first column is its id, which is only missing when a left join found no match
+        return (tuple(None if row[a] is None else dict(zip(columns, row[a:b])) for columns, a, b in slices)
+                for row in self._execute(*self._select(scope)))
+
+    def select(self, *columns: Expr) -> Iterator[tuple]:
+        """Only these columns or expressions, as plain tuples: join.select(orders.total, users.city)."""
+        if not columns:
+            raise TypeError("select() needs at least one column, such as select(orders.total, users.city)")
+        for column in columns:
+            self._check(column, "a column for select()")
+        return iter(self._execute(*self._select(_JoinScope(self._stores), columns)))
+
+    def __len__(self):
+        source, params = self._from(_JoinScope(self._stores))
+        return self._execute(f"SELECT COUNT(*){source}", params).fetchone()[0]
+
+    def __repr__(self):
+        return f"<Join of {', '.join(repr(s.table_name) for s in self._stores)} with {len(self)} matches>"
+
+    @property
+    def sql(self) -> str:
+        """The SELECT that iterating runs, with its values written in. Nothing is run."""
+        return self._select(_JoinScope(self._stores), inline=True)[0]
+
+    def explain(self) -> Statement:
+        """The SELECT that iterating runs and SQLite's plan for it, without running it.
+
+        If .uses_index is False, or a step says SCAN on a large table, index the columns in on.
+        """
+        return Statement(self.sql, self._stores[0]._conn_sh._plan(*self._select(_JoinScope(self._stores))))

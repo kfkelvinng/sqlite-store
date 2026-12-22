@@ -1,6 +1,6 @@
 # Proposal: joins and better use of indexes
 
-**Status: proposal. Nothing here is built yet.** The examples use the 0.5.0 table syntax and ran against a throwaway prototype.
+**Status: partly built.** `order_by()`, `limit()` and table-to-table joins are described in [table.md](table.md#joins). Joins to shelves and documents aren't built yet. The examples use the 0.5.0 table syntax and ran against a throwaway prototype.
 
 Tables can already be indexed and filtered, but combining two stores means writing a Python loop. This proposes:
 
