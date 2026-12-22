@@ -385,7 +385,7 @@ def test_each_assignment_matches_rows_again(abc):
     assert [r["late"] for r in t] == [None, None, None]
 
 
-@pytest.mark.parametrize("name", ["max", "update", "sql", "explain"])
+@pytest.mark.parametrize("name", ["max", "update", "sql", "explain", "limit"])
 def test_selection_names_cannot_be_assigned(abc, name):
     conn, t = abc
     with pytest.raises(AttributeError, match="update"):
@@ -473,3 +473,83 @@ def test_nested_fields_and_id_are_refused(empty):
     with pytest.raises(ValueError, match="id"):
         empty.append(id=1)
     assert empty.append({}) == 1
+
+
+# --- order_by() and limit() -------------------------------------------------------
+
+@pytest.fixture
+def nums():
+    with ss.Connection() as conn:
+        t = conn.table("t")
+        t.extend([{"x": 3, "y": 1}, {"x": 1, "y": 2}, {"y": 3}, {"x": 3, "y": 4}, {"x": 2, "y": 5}])
+        yield conn, t
+
+
+def test_order_by(nums):
+    conn, t = nums
+    assert ids(t.order_by(t.x)) == [3, 2, 5, 1, 4]  # missing first, ties by id
+    assert ids(t.order_by("x", desc=True)) == [4, 1, 5, 2, 3]
+    assert ids(t.order_by(t.x, -t.y)) == [3, 2, 5, 4, 1]
+    assert ids(t.order_by(t.x * 10 + t.y, desc=True)) == [4, 1, 5, 2, 3]
+    assert ids(t[t.x > 1].order_by(t.y, desc=True)) == [5, 4, 1]
+    assert ids(t.order_by(t.x).order_by(t.y)) == [1, 2, 3, 4, 5]  # the last one counts
+    assert ids(t.order_by(t.unknown, desc=True)) == [5, 4, 3, 2, 1]
+    assert ids(t.order_by("id", desc=True)) == [5, 4, 3, 2, 1]
+
+
+def test_order_by_and_limit_stay_when_narrowing(nums):
+    conn, t = nums
+    assert ids(t.order_by(t.x, desc=True)[t.y > 1]) == [4, 5, 2, 3]
+    assert list(t.order_by(t.y, desc=True).limit(2)[["y"]]) == [{"y": 5}, {"y": 4}]
+
+
+def test_limit_applies_before_what_follows_it(nums):
+    conn, t = nums
+    top = t.order_by(t.y, desc=True).limit(3)  # ids 5, 4, 3
+    assert ids(top) == [5, 4, 3] and len(top) == 3
+    assert (top.sum("y"), top.min("y"), top.max(t.y), top.mean("y")) == (12, 3, 5, 4)
+    assert ids(top[t.x > 2]) == [4]
+    assert ids(top.order_by(t.y)) == [3, 4, 5]
+    assert ids(top.limit(2)) == [5, 4] and ids(top.limit(9)) == [5, 4, 3]
+    assert ids(top[t.y < 5].limit(1)) == [4]
+    assert ids(t.limit(0)) == [] and len(t.limit(0)) == 0 and len(t.limit(99)) == 5
+
+
+def test_limited_rows_can_be_changed_and_deleted(nums):
+    conn, t = nums
+    top = t.order_by(t.y, desc=True).limit(2)
+    top.best = True
+    assert ids(t[t.best == True]) == [4, 5]  # noqa: E712
+    t.limit(2)[t.x == 1].x = 100
+    assert [r["x"] for r in t] == [3, 100, None, 3, 2]
+    assert top.delete() == 2
+    assert ids(t) == [1, 2, 3]
+
+
+def test_sql_of_a_limited_filter_shows_its_values(nums):
+    conn, t = nums
+    sel = t[t.y > 1].order_by(t.x + 1).limit(2)[t.x == 1]
+    assert ids(sel) == [2]
+    assert "?" not in sel.sql and "LIMIT 2" in sel.sql
+    assert [r[0] for r in conn._conn.execute(sel.sql)] == [2]
+
+
+def test_order_by_uses_an_index(nums):
+    conn, t = nums
+    t.create_index("x")
+    for desc in (False, True):
+        for sel in (t.order_by(t.x, desc=desc).limit(2), t[t.x > 2].order_by(t.x, desc=desc)):
+            assert sel.explain().uses_index and "TEMP B-TREE" not in str(sel.explain())
+
+
+@pytest.mark.parametrize("bad", [-1, 1.5, "2", None, True])
+def test_bad_limits(nums, bad):
+    with pytest.raises(ValueError, match="limit"):
+        nums[1].limit(bad)
+
+
+def test_bad_order_by(nums):
+    with pytest.raises(TypeError, match="needs a column"):
+        nums[1].order_by()
+    with pytest.raises(TypeError, match="column name"):
+        nums[1].order_by(3)

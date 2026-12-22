@@ -709,6 +709,26 @@ class _Op(Expr):
         return self.template.format(*parts), params
 
 
+class _InSelection(Expr):
+    """True for the rows of a selection. Lets a selection with a limit be filtered, counted or updated."""
+
+    def __init__(self, selection: "Selection"):
+        self.selection = selection
+
+    def _compile(self, columns, inline=False):
+        sql, params, _ = self.selection[["id"]]._select(inline)
+        return f'("id" IN ({sql}))', params
+
+
+def _column(column) -> Expr:
+    """A column name or expression, as an expression."""
+    if isinstance(column, str):
+        return _Col(column)
+    if not isinstance(column, Expr):
+        raise TypeError(f"pass a column name or an expression such as t.x + t.y, not {column!r}")
+    return column
+
+
 def _as_mapping(row) -> Mapping:
     """A row as a mapping: dicts as they are, dataclass objects and namedtuples by their fields."""
     if isinstance(row, Mapping):
@@ -864,6 +884,14 @@ class Table(_Store):
     def __len__(self):
         return len(Selection(self, None))
 
+    def order_by(self, *columns, desc: bool = False) -> "Selection":
+        """Every row, sorted by one or more columns or expressions. See Selection.order_by."""
+        return Selection(self, None).order_by(*columns, desc=desc)
+
+    def limit(self, count: int) -> "Selection":
+        """The first count rows. See Selection.limit."""
+        return Selection(self, None).limit(count)
+
     def max(self, column):
         """The largest value of a column, or of an expression such as t.x + t.y. See Selection.max."""
         return Selection(self, None).max(column)
@@ -901,8 +929,14 @@ class Selection:
     sel.checked = True sets that column on every matching row, at once.
     """
 
-    def __init__(self, table: Table, condition: Optional[Expr], columns: Optional[list] = None):
+    def __init__(self, table: Table, condition: Optional[Expr], columns: Optional[list] = None,
+                 order: Tuple[Expr, ...] = (), desc: bool = False, limit: Optional[int] = None):
         self._table, self._condition, self._columns = table, condition, columns
+        self._order, self._desc, self._limit = order, desc, limit
+
+    def _filter(self) -> Optional[Expr]:
+        """The condition its rows match. With a limit, that is being one of the limited rows."""
+        return self._condition if self._limit is None else _InSelection(self)
 
     def __setattr__(self, name: str, value):
         """sel.x = value: set the column x on every matching row, like sel.update({"x": value})."""
@@ -917,11 +951,31 @@ class Selection:
     def __getitem__(self, key):
         """sel[condition]: narrow further. sel[["x", "y"]]: only those columns."""
         if isinstance(key, Expr):
-            condition = key if self._condition is None else (self._condition & key)
-            return Selection(self._table, condition, self._columns)
+            current = self._filter()
+            return Selection(self._table, key if current is None else (current & key),
+                             self._columns, self._order, self._desc)
         if isinstance(key, (list, tuple)) and all(isinstance(k, str) for k in key):
-            return Selection(self._table, self._condition, list(key))
+            return Selection(self._table, self._condition, list(key), self._order, self._desc, self._limit)
         raise TypeError("index a selection with a condition or a list of column names")
+
+    def order_by(self, *columns, desc: bool = False) -> "Selection":
+        """These rows sorted by one or more columns or expressions, instead of by id.
+
+        desc=True sorts from largest to smallest. Rows that tie are in id order,
+        or reversed with desc. Missing values count as smallest. After limit(),
+        this sorts the limited rows.
+        """
+        if not columns:
+            raise TypeError("order_by() needs a column, such as order_by(t.x)")
+        return Selection(self._table, self._filter(), self._columns, tuple(_column(c) for c in columns), bool(desc))
+
+    def limit(self, count: int) -> "Selection":
+        """The first count of these rows. Filtering, updating or deleting the result affects only those."""
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise ValueError(f"limit() needs a whole number that isn't negative, not {count!r}")
+        if self._limit is not None:
+            count = min(count, self._limit)
+        return Selection(self._table, self._condition, self._columns, self._order, self._desc, count)
 
     def _select(self, inline=False):
         """The SELECT for these rows, its values, and the names of the columns it returns."""
@@ -931,7 +985,13 @@ class Selection:
         names = ["id"] + columns if self._columns is None else list(self._columns)
         select = ", ".join(_quote(n) if n in existing else "NULL" for n in names)
         where, params = t._where(self._condition, existing, inline)
-        return f'SELECT {select} FROM {t._sql_name}{where} ORDER BY "id"', params, names
+        terms = []
+        for column in (*self._order, _Col("id")):  # id settles ties; in the same direction, so an index still helps
+            sql, p = column._compile(existing, inline)
+            terms.append(sql + " DESC" if self._desc else sql)
+            params = params + p
+        limit = "" if self._limit is None else f" LIMIT {self._limit}"
+        return f"SELECT {select} FROM {t._sql_name}{where} ORDER BY {', '.join(terms)}{limit}", params, names
 
     @property
     def sql(self) -> str:
@@ -954,7 +1014,7 @@ class Selection:
 
     def __len__(self):
         t = self._table
-        where, params = t._where(self._condition, t._all_columns())
+        where, params = t._where(self._filter(), t._all_columns())
         return t._conn.execute(f"SELECT COUNT(*) FROM {t._sql_name}{where}", params).fetchone()[0]
 
     def __repr__(self):
@@ -963,13 +1023,9 @@ class Selection:
     # aggregates: one SQL query each, which uses an index when SQLite can
     def _aggregate(self, template: str, column):
         t = self._table
-        if isinstance(column, str):
-            column = _Col(column)
-        if not isinstance(column, Expr):
-            raise TypeError(f"pass a column name or an expression such as t.x + t.y, not {column!r}")
         existing = t._all_columns()
-        value_sql, value_params = column._compile(existing)
-        where, params = t._where(self._condition, existing)
+        value_sql, value_params = _column(column)._compile(existing)
+        where, params = t._where(self._filter(), existing)
         sql = f"SELECT {template.format(value_sql)} FROM {t._sql_name}{where}"
         return t._conn.execute(sql, value_params + params).fetchone()[0]
 
@@ -1001,12 +1057,12 @@ class Selection:
             return 0
         existing = t._add_columns(values.keys())
         sets = ", ".join(f"{_quote(k)} = ?" for k in values)
-        where, params = t._where(self._condition, existing)
+        where, params = t._where(self._filter(), existing)
         return t._write(f"UPDATE {t._sql_name} SET {sets}{where}",
                                  list(values.values()) + params).rowcount
 
     def delete(self) -> int:
         """Delete every matching row; returns how many were deleted."""
         t = self._table
-        where, params = t._where(self._condition, t._all_columns())
+        where, params = t._where(self._filter(), t._all_columns())
         return t._write(f"DELETE FROM {t._sql_name}{where}", params).rowcount

@@ -16,6 +16,7 @@ with Connection() as conn:  # in memory, so each run starts empty
     print(len(t[t.label.isnull()]))                # 2
     print([row["x"] for row in t[t.x.between(2, 8)]])  # [5, 7]
     print(t.max("x"), t[t.x > 3].mean("x"))         # 7 6.0, each one SQL query
+    print([row["x"] for row in t.order_by(t.x, desc=True).limit(2)])  # [7, 5], the two largest
 
     t[t.x > 4].checked = True       # update the matching rows, adding a "checked" column
     t[t.x > 6] = {"checked": False, "label": "b"}  # or several columns at once
@@ -80,6 +81,9 @@ Values must be `int`, `float`, `str`, `bytes`, `bool` or `None`; anything else r
 | `len(sel)` | Number of matching rows, counted in SQL. |
 | `sel[condition]` | Narrow a selection further (both conditions must match). |
 | `sel[["x", "y"]]` | Only those columns in each row. |
+| `sel.order_by(t.x)`, `sel.order_by(t.x, t.y, desc=True)` | The rows sorted by columns (or their names) or expressions, instead of by `id`. `desc=True` applies to all of them. Ties are in `id` order, reversed with `desc`. Missing values count as smallest. |
+| `sel.limit(10)` | The first 10 rows. Everything done with the result, such as `len()`, `sum()`, filtering, updating or deleting, covers only those rows. |
+| `t.order_by(...)`, `t.limit(...)` | The same over the whole table. |
 | `sel.max("x")`, `sel.min("x")` | Largest or smallest value in the matching rows, skipping missing values; `None` if there are none. One `SELECT MAX(...)` query, which reads a single index entry when the column is indexed. |
 | `sel.sum("x")`, `sel.mean("x")` | Total (`0` if there are no values) or average (`None` if there are none), skipping missing values. |
 | `t.max("x")`, `t.min`, `t.sum`, `t.mean` | The same over the whole table. Each takes a column name or an expression, like `t.max(t.x + t.y)`. |
@@ -160,9 +164,10 @@ In a plan, `SEARCH ... USING INDEX` reads only the matching rows, and `SCAN` rea
 - **Missing values match nothing.** A comparison involving `None` is neither true nor false in SQL, so a row without `y` is in neither `t[t.y > 3]` nor `t[~(t.y > 3)]`. Use `isnull()` to find those rows.
 - **Booleans come back as integers.** `True` is stored and read back as `1`.
 - **`list(sel)` counts first.** Python's `list()` asks for `len()` before reading the rows, so it runs a `SELECT COUNT(*)` as well. `list(iter(sel))` and `for row in sel` run only the `SELECT`.
-- **One-sided ranges may not use an index.** Rows come back in `id` order, so for a condition like `t.x > 8` SQLite reads the table in that order instead of using an index on `x`. Equality, `between()` and `max()` / `min()` / `sum()` / `mean()` (which need no order) use the index. `explain()` and `trace(explain=True)` show which you get.
+- **One-sided ranges may not use an index.** Rows come back in `id` order, so for a condition like `t.x > 8` SQLite reads the table in that order instead of using an index on `x`. Sort by the column instead, `t[t.x > 8].order_by(t.x)`, and it can use the index. Equality, `between()` and `max()` / `min()` / `sum()` / `mean()` (which need no order) use the index. `explain()` and `trace(explain=True)` show which you get.
 - **A selection is looked up again for each assignment.** After `sel = t[t.x > 4]`, setting `sel.x = 0` means `sel` no longer matches those rows, so a following `sel.checked = True` misses them. Set both at once instead: `t[t.x > 4] = {"x": 0, "checked": True}`.
 - **Assign to a selection, not to a table or a row.** `t.checked = True` raises `AttributeError`, because it doesn't say which rows to change. `t[5]` is a plain dict, so use `t[5] = {"checked": True}` for one row.
 - **Use `sel.max("x")`, not `max(...)`.** Python's own `max()` and `min()` read every matching row into Python to compare them, and `max(sel)` raises `TypeError`, because rows are dicts.
-- **`max`, `min`, `sum` and `mean` are table methods,** so a column with one of those names needs `t["max"]`, as with `t["append"]`.
+- **`order_by(...).limit(10)` is fastest with an index** on the first column: SQLite then reads 10 rows instead of sorting them all.
+- **`max`, `min`, `sum`, `mean`, `order_by` and `limit` are table methods,** so a column with one of those names needs `t["max"]`, as with `t["append"]`.
 - **Mixed types.** Columns have no type, and SQLite ranks numbers below all text, so `'7'` (text) counts as greater than `3`. Keep each column to one type.
