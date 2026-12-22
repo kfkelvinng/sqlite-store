@@ -1,6 +1,10 @@
+import bz2
+import gzip
 import pickle
 import random
 import sqlite3
+import threading
+import time
 import zlib
 
 import pytest
@@ -248,7 +252,7 @@ def test_build_dictionary_fails_cleanly_while_another_writer_holds_the_lock(db):
         assert shelf.build_dictionary() > 0.4
 
 
-@pytest.mark.parametrize("method", ["build_dictionary"])
+@pytest.mark.parametrize("method", ["build_dictionary", "recompress"])
 def test_where_dictionaries_are_not_available(method):
     with ss.Connection() as conn:
         fill(conn.shelve("t"))
@@ -259,3 +263,108 @@ def test_where_dictionaries_are_not_available(method):
         with pytest.raises(TypeError, match="aren't compressed"):
             getattr(conn.documents("d"), method)()
         assert not conn._has_dictionaries()
+
+
+# --- recompressing ------------------------------------------------------------
+
+def stored_size(shelf):
+    return shelf._conn.execute(f"SELECT COALESCE(SUM(LENGTH(DATA)), 0) FROM {shelf._sql_name}").fetchone()[0]
+
+
+def test_recompress_rewrites_every_kind_of_value(db):
+    with ss.Connection(db) as conn:
+        shelf = conn.shelve("t")
+        fill(shelf)
+        shelf._conn.execute("INSERT INTO t VALUES ('bz2', ?)", [bz2.compress(pickle.dumps(record(1000)))])
+        want = dict(shelf.items())
+        shelf.build_dictionary()
+        before = stored_size(shelf)
+        saved = shelf.recompress()
+        assert saved > 0.4 * before
+        assert stored_size(shelf) == before - saved
+        assert list(shelf.items()) == list(want.items())  # same values, same order
+        assert blob(shelf, "bz2")[:1] == b"\x78"
+        assert shelf.recompress() == 0
+        assert not conn._conn.in_transaction
+    with ss.Connection(db) as conn:
+        assert dict(conn.shelve("t")) == want
+
+
+def test_recompress_moves_values_to_the_newest_dictionary():
+    with ss.Connection() as conn:
+        shelf = conn.shelve("t")
+        fill(shelf)
+        shelf._save_dictionary(b"nothing like the values" * 5)
+        shelf.recompress()
+        shelf.build_dictionary()
+        assert dictionaries(conn) == 2
+        shelf.recompress()
+        assert {ss._dictionary_checksum(blob(shelf, k)) for k in shelf} == {shelf._dictionary}
+        assert dict(shelf) == {str(i): record(i) for i in range(300)}
+
+
+def test_recompress_never_unpickles():
+    with ss.Connection() as conn:
+        shelf = conn.shelve("t")
+        fill(shelf)
+        conn._conn.execute("INSERT INTO t VALUES ('odd', ?)", [gzip.compress(b"not a pickle " * 20)])
+        assert shelf.build_dictionary() > 0
+        assert shelf.recompress() > 0
+
+
+def test_recompress_without_a_dictionary_applies_the_compresslevel():
+    text = " ".join(str(random.Random(1).random()) for _ in range(3)) + "".join(chr(97 + i * i % 26) for i in range(9000))
+    with ss.Connection() as conn:
+        conn.shelve("t", compresslevel=0)["a"] = text
+        assert conn.shelve("t").recompress() > 5000
+        shelf = conn.shelve("t", compresslevel=1)
+        assert shelf.recompress() == 0  # never makes a value larger
+        assert shelf["a"] == text
+        assert conn.shelve("empty").recompress() == 0
+
+
+def test_recompress_stops_at_a_damaged_value_and_keeps_the_rest(db):
+    with ss.Connection(db) as conn:
+        shelf = conn.shelve("t")
+        fill(shelf)
+        shelf.build_dictionary()
+        conn._conn.execute("UPDATE t SET DATA = X'00' WHERE NAME = '299'")
+        conn.flush()
+        with pytest.raises(OSError):
+            shelf.recompress()
+        assert not conn._conn.in_transaction
+        assert all(shelf[str(i)] == record(i) for i in range(299))
+
+
+def test_other_connections_can_write_during_recompress(db):
+    with ss.Connection(db) as conn:
+        shelf = conn.shelve("t")
+        fill(shelf, 5000)
+        shelf.build_dictionary()
+        running, written, errors = threading.Event(), [], []
+
+        def writer():
+            try:
+                with ss.Connection(db) as other:
+                    theirs = other.shelve("t")
+                    running.set()
+                    while running.is_set():
+                        key = str(len(written) * 97 % 5000)
+                        theirs[key] = {"changed": key}
+                        other.flush()
+                        written.append(key)
+                        time.sleep(0.001)
+            except Exception as e:
+                errors.append(e)
+
+        thread = threading.Thread(target=writer)
+        thread.start()
+        running.wait(10)
+        shelf.recompress()
+        during = len(written)
+        running.clear()
+        thread.join(30)
+        assert not errors
+        assert during > 0
+        changed = set(written)
+        assert dict(shelf) == {str(i): {"changed": str(i)} if str(i) in changed else record(i) for i in range(5000)}
