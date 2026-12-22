@@ -94,3 +94,168 @@ def test_the_dictionaries_table_cannot_be_opened_as_a_store(open_store, mode):
         for name in ("_shelve_dictionaries", "_SHELVE_dictionaries"):
             with pytest.raises(ValueError, match="another name"):
                 getattr(conn, open_store)(name, mode=mode)
+
+
+# --- building -----------------------------------------------------------------
+
+def fill(shelf, count=300, start=0):
+    shelf.update({str(i): record(i) for i in range(start, start + count)})
+
+
+def blob(shelf, key):
+    return shelf._conn.execute(f"SELECT DATA FROM {shelf._sql_name} WHERE NAME = ?", [key]).fetchone()[0]
+
+
+def dictionaries(conn):
+    return conn._conn.execute("SELECT COUNT(*) FROM _shelve_dictionaries").fetchone()[0]
+
+
+def test_build_dictionary_shrinks_new_values_and_leaves_old_ones(db):
+    with ss.Connection(db) as conn:
+        shelf = conn.shelve("t")
+        fill(shelf)
+        before = blob(shelf, "5")
+        saving = shelf.build_dictionary()
+        assert 0.4 < saving < 1
+        assert blob(shelf, "5") == before
+        shelf["5"] = record(5)
+        assert len(blob(shelf, "5")) < 0.6 * len(before)
+        fill(shelf, start=300)
+        assert dict(shelf) == {str(i): record(i) for i in range(600)}
+
+
+def test_shelves_opened_later_use_the_dictionary(db):
+    with ss.Connection(db) as conn:
+        fill(conn.shelve("Data"))
+        fill(conn.shelve("other"))
+        conn.shelve("Data").build_dictionary()
+    with ss.Connection(db) as conn:
+        for name, first in (("Data", b"\x78"), ("data", b"\x78"), ("other", b"\x1f")):  # SQLite ignores case
+            shelf = conn.shelve(name)
+            shelf["new"] = record(1)
+            assert blob(shelf, "new")[:1] == first
+            assert shelf["new"] == record(1)
+        plain = conn.shelve("Data", compresslevel=0)
+        plain["raw"] = record(1)
+        assert blob(plain, "raw")[:2] == b"\x1f\x8b"
+
+
+def test_shelves_already_open_elsewhere_read_the_new_values(db):
+    with ss.Connection(db) as conn, ss.Connection(db) as other:
+        shelf, theirs = conn.shelve("t"), other.shelve("t")
+        fill(shelf)
+        conn.flush()
+        assert theirs["1"] == record(1)
+        shelf.build_dictionary()
+        shelf["new"] = "value"
+        conn.flush()
+        assert theirs["new"] == "value"
+        theirs["gzip"] = "still works"
+        other.flush()
+        assert shelf["gzip"] == "still works"
+
+
+def test_build_dictionary_saves_at_once_with_earlier_writes(db):
+    with ss.Connection(db) as conn, ss.Connection(db) as other:
+        shelf = conn.shelve("t")
+        fill(shelf)
+        shelf.build_dictionary()
+        assert dictionaries(other) == 1
+        assert len(other.shelve("t")) == 300
+        assert not conn._conn.in_transaction
+
+
+def test_every_way_of_storing_uses_the_dictionary():
+    with ss.Connection() as conn:
+        shelf = conn.shelve("t")
+        fill(shelf)
+        shelf.build_dictionary()
+        shelf["set"] = 1
+        shelf.update(update=2)
+        assert shelf.acquire("acquire", 3)
+        shelf.setdefault("setdefault", 4)
+        for key in ("set", "update", "acquire", "setdefault"):
+            assert blob(shelf, key)[:1] == b"\x78"
+        assert [shelf[k] for k in ("set", "update", "acquire", "setdefault")] == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize("values", [
+    [],
+    [record(i) for i in range(19)],
+    [random.Random(i).getrandbits(8000) for i in range(100)],
+], ids=["empty", "too few", "random"])
+def test_build_dictionary_changes_nothing_when_it_would_not_help(values):
+    with ss.Connection() as conn:
+        shelf = conn.shelve("t")
+        shelf.update({str(i): v for i, v in enumerate(values)})
+        assert shelf.build_dictionary() == 0.0
+        assert not conn._has_dictionaries()
+        shelf["new"] = 1
+        assert blob(shelf, "new")[:2] == b"\x1f\x8b"
+
+
+def test_calling_it_again_adds_a_dictionary_only_if_the_values_changed():
+    with ss.Connection() as conn:
+        shelf = conn.shelve("t")
+        fill(shelf)
+        first = shelf.build_dictionary()
+        assert shelf.build_dictionary() == pytest.approx(first, abs=0.1)
+        assert dictionaries(conn) == 1
+        shelf["old"] = "kept"
+        for i in range(300):
+            shelf[str(i)] = {"title": f"A quite different kind of value, number {i}", "lines": ["same text"] * 3}
+        assert shelf.build_dictionary() > 0.3
+        assert dictionaries(conn) == 2
+        assert shelf["old"] == "kept"  # still uses the first one
+
+
+def test_clear_keeps_the_dictionary():
+    with ss.Connection() as conn:
+        shelf = conn.shelve("t")
+        fill(shelf)
+        shelf.build_dictionary()
+        shelf.clear()
+        assert dictionaries(conn) == 1
+        shelf["a"] = record(1)
+        assert conn.shelve("t")["a"] == record(1)
+
+
+def test_dictionaries_with_the_same_checksum_are_told_apart():
+    a, b = b"\x01\x00\x01" + b"x" * 50, b"\x00\x02\x00" + b"x" * 50
+    assert zlib.adler32(a) == zlib.adler32(b)
+    with ss.Connection() as conn:
+        one, two = conn.shelve("one"), conn.shelve("two")
+        one._save_dictionary(a)
+        two._save_dictionary(b)
+        assert one._dictionary != two._dictionary
+        one["a"], two["a"] = "x" * 40, "x" * 41
+        conn._dictionaries.clear()
+        assert (one["a"], two["a"]) == ("x" * 40, "x" * 41)
+
+
+def test_build_dictionary_fails_cleanly_while_another_writer_holds_the_lock(db):
+    with ss.Connection(db, timeout=0.1) as conn, ss.Connection(db) as other:
+        shelf = conn.shelve("t")
+        fill(shelf)
+        conn.flush()
+        other.shelve("t")["busy"] = 1
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            shelf.build_dictionary()
+        assert not conn._conn.in_transaction
+        other.flush()
+        shelf["a"] = 1
+        assert blob(shelf, "a")[:2] == b"\x1f\x8b"  # nothing uses a dictionary that wasn't saved
+        assert shelf.build_dictionary() > 0.4
+
+
+@pytest.mark.parametrize("method", ["build_dictionary"])
+def test_where_dictionaries_are_not_available(method):
+    with ss.Connection() as conn:
+        fill(conn.shelve("t"))
+        with pytest.raises(sqlite3.OperationalError, match="read-only"):
+            getattr(conn.shelve("t", mode="r"), method)()
+        with pytest.raises(ValueError, match="compresslevel=0"):
+            getattr(conn.shelve("t", compresslevel=0), method)()
+        with pytest.raises(TypeError, match="aren't compressed"):
+            getattr(conn.documents("d"), method)()
+        assert not conn._has_dictionaries()
