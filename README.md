@@ -190,7 +190,8 @@ with Connection() as conn:  # in memory, so each run starts empty
     print([row["x"] for row in t[t.x.between(2, 8)]])  # [5, 7]
     print(t.max("x"), t[t.x > 3].mean("x"))         # 7 6.0, each one SQL query
 
-    t[t.x > 4] = {"checked": True}  # update the matching rows, adding a "checked" column
+    t[t.x > 4].checked = True       # update the matching rows, adding a "checked" column
+    t[t.x > 6] = {"checked": False, "label": "b"}  # or several columns at once
     del t[t.y > 8]                  # delete the matching rows
     t.create_index("x")             # queries on x can use the index; explain() shows if they do
     print(t.columns, len(t))        # ['x', 'y', 'label', 'checked'] 2
@@ -215,7 +216,7 @@ with Connection() as conn:
     #   SEARCH points USING INDEX points__x (x=?)
 
     with conn.trace() as statements:  # record every statement the block runs
-        t[t.x == 9] = {"flag": True}
+        t[t.x == 9].flag = True
     print(statements.sql[-1])  # UPDATE "points" SET "flag" = 1 WHERE ("x" = 9)
 ```
 
