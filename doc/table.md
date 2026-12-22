@@ -9,7 +9,8 @@ from sqlite_shelve import Connection
 
 with Connection() as conn:  # in memory, so each run starts empty
     t = conn.table("points")  # no schema: a column appears the first time a row uses it
-    t.extend([{"x": 5, "y": 2}, {"x": 1, "y": 9}, {"x": 7, "label": "a"}])
+    t.append(x=5, y=2)        # add one row
+    t.extend([{"x": 1, "y": 9}, {"x": 7, "label": "a"}])  # or several, as dicts
 
     print(list(t[(t.x > t.y) & (t.x > 3)]))        # [{'id': 1, 'x': 5, 'y': 2, 'label': None}]
     print(len(t[t.label.isnull()]))                # 2
@@ -21,6 +22,24 @@ with Connection() as conn:  # in memory, so each run starts empty
     del t[t.y > 8]                  # delete the matching rows
     t.create_index("x")             # queries on x can use the index; explain() shows if they do
     print(t.columns, len(t))        # ['x', 'y', 'label', 'checked'] 2
+```
+
+**Rows from your own classes.** `append()` and `extend()` also take dataclass objects and namedtuples; each field is a column:
+
+```python
+from dataclasses import dataclass
+from sqlite_shelve import Connection
+
+@dataclass
+class Point:
+    x: int
+    y: int = None
+    label: str = None
+
+with Connection() as conn:
+    t = conn.table("points")
+    t.extend([Point(5, 2), Point(1, 9), Point(7, label="a")])
+    print(t[3])  # {'id': 3, 'x': 7, 'y': None, 'label': 'a'}
 ```
 
 ## Supported operations
@@ -39,8 +58,9 @@ with Connection() as conn:  # in memory, so each run starts empty
 
 | Operation | What it does |
 |---|---|
-| `t.append(row)` | Add a row from a dict and return its integer `id`. Keys not seen before become new columns. |
-| `t.extend(rows)` | Add several rows; returns their ids. Much faster than calling `append` for each. |
+| `t.append(x=5, y=2)` | Add a row and return its integer `id`. Names not seen before become new columns. |
+| `t.append(row)` | The same from a dict, a dataclass object or a namedtuple. Use a dict for column names that aren't valid Python names. `t.append(row, day=3)` adds columns to the row, and they win over the row's own. |
+| `t.extend(rows)` | Add several rows, each a dict, a dataclass object or a namedtuple; returns their ids. Much faster than calling `append` for each. |
 | `t[condition].col = value` | Set one column on every matching row; a new name becomes a new column. Runs one `UPDATE` straight away. |
 | `t[condition] = {"a": 1, "b": 2}` | Set several columns in one `UPDATE`. Also for column names that aren't valid Python names or that clash with a selection's methods, like `max`. |
 | `t[row_id] = {...}` | Update one row; `KeyError` if there's no such id. |
