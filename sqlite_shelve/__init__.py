@@ -1183,7 +1183,7 @@ class _JoinScope:
             while alias.lower() in used:  # a table joined to itself
                 alias, n = f"{store.table_name}_{n}", n + 1
             used.add(alias.lower())
-            columns = ["id"] + store.columns if isinstance(store, Table) else ["NAME", "DATA"]
+            columns = ["id"] + store.columns if isinstance(store, Table) else ["NAME"]
             self._entries.append((store, _quote(alias), columns))
 
     def __iter__(self):
@@ -1297,20 +1297,26 @@ class Join:
         scope = _JoinScope(self._stores)
         readers, start = [], 0
         for store, _, columns in scope:
-            readers.append((store._decode if isinstance(store, SqliteShelve) else None,
-                            columns, start, start + len(columns)))
+            readers.append((None if isinstance(store, Table) else store, columns, start, start + len(columns)))
             start += len(columns)
 
-        def items(row):
-            for decode, columns, a, b in readers:
-                if row[a] is None:  # the id or key, only missing when a left join found no match
-                    yield None
-                elif decode:
-                    yield decode(row[a + 1])
+        def matches(rows):
+            for row in rows:
+                items: list = []
+                for shelf, columns, a, b in readers:
+                    if row[a] is None:  # the id or key, only missing when a left join found no match
+                        items.append(None)
+                    elif shelf is None:
+                        items.append(dict(zip(columns, row[a:b])))
+                    else:  # load each value only now, so that SQLite sorts keys and not large values
+                        try:
+                            items.append(shelf[row[a]])
+                        except KeyError:  # deleted while looping
+                            break
                 else:
-                    yield dict(zip(columns, row[a:b]))
+                    yield tuple(items)
 
-        return (tuple(items(row)) for row in self._execute(*self._select(scope)))
+        return matches(self._execute(*self._select(scope)))
 
     def select(self, *columns: Expr) -> Iterator[tuple]:
         """Only these columns or expressions, as plain tuples: join.select(orders.total, users.city).
@@ -1333,7 +1339,10 @@ class Join:
 
     @property
     def sql(self) -> str:
-        """The SELECT that iterating runs, with its values written in. Nothing is run."""
+        """The SELECT that iterating runs, with its values written in. Nothing is run.
+
+        It finds the keys of matching shelf values; iterating then loads each value by its key.
+        """
         return self._select(_JoinScope(self._stores), inline=True)[0]
 
     def explain(self) -> Statement:

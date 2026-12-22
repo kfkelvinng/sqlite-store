@@ -255,3 +255,14 @@ def test_a_shelf_stored_with_awkward_names_joins():
         t.append(url="/a")
         shelf["/a"] = 1
         assert [v for _, v in t.join(shelf, t.url == shelf.key)] == [1]
+
+
+def test_values_changed_while_looping(site):
+    conn, hits, pages, people = site
+    seen = []
+    for hit, page in hits.join(pages, hits.url == pages.key):
+        seen.append((hit["id"], page))
+        pages["/a"] = "new"
+        if hit["id"] == 2:
+            del pages["/a"]
+    assert seen == [(1, None), (2, "new")]  # the match for id 4 is gone

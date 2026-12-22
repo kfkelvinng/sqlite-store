@@ -190,7 +190,7 @@ with Connection() as conn:
 
 - **Keys are text.** The number `5` in a table doesn't match the key `"5"`, so store keys as text. Comparing `id` with a key raises `TypeError`, because SQLite would compare them as numbers and match `2` with `"02"`.
 - **You can't filter on what's inside a shelf value,** because SQLite can't read pickles. Use documents, or copy the field into a table column.
-- **Each match loads its own copy of the stored value,** even when several rows share a key.
+- **Each match loads its own copy of the stored value,** even when several rows share a key. Values are loaded one at a time as you loop, so large ones don't fill memory. If you delete a value while looping, matches not reached yet that need it are skipped.
 - **Objects and arrays match nothing** when a field is compared with `==` or `isin()`.
 - **`docs.field()` needs SQLite's JSON functions** and raises `JsonUnavailableError` without them. `docs.key` always works.
 - **The first store is always a table.**
