@@ -32,7 +32,7 @@ Writes are saved by `conn.flush()`, `conn.close()` or the end of a `with` block.
 
 ## Opening shelves and tables
 
-Each method takes a name and an optional `mode`, and creates the table if it isn't there yet. Any non-empty string works as a name, such as `"my-data"`, except ones starting with `sqlite_`, which SQLite reserves. SQLite ignores upper and lower case in names. Use a different name for each one in a file.
+Each method takes a name and an optional `mode`, and creates the table if it isn't there yet. Any non-empty string works as a name, such as `"my-data"`, except ones starting with `sqlite_`, which SQLite reserves, and `_shelve_dictionaries`, where [compression dictionaries](compression.md) are kept. SQLite ignores upper and lower case in names. Use a different name for each one in a file.
 
 | Method | Name if you leave it out | What it opens |
 |---|---|---|
@@ -54,6 +54,7 @@ Each method takes a name and an optional `mode`, and creates the table if it isn
 | Writing through a read-only connection, or opening a table that doesn't exist on one | `sqlite3.OperationalError`: attempt to write a readonly database |
 | Writing to a shelf or table opened with `mode="r"` | `sqlite3.OperationalError`, naming the shelf or table |
 | Opening a table that doesn't exist with `mode="r"`, as in `conn.shelve("name", mode="r")` | `TableNotFoundError`, naming the missing table. It's a kind of `AssertionError`, which versions before 0.4.1 raised. |
+| Reading a value whose [compression dictionary](compression.md) isn't in the file | `DictionaryNotFoundError`, naming the dictionary |
 | Opening a file that isn't a SQLite database | `sqlite3.DatabaseError`: file is not a database |
 | Storing a value that isn't JSON in a document shelve, or isn't a plain value in a table | `TypeError`; for `NaN` and `Infinity` in a document, `ValueError` |
 | Needing SQLite's JSON functions when it has none (`sql_json=True`, or a document shelve's `create_index()` or `field()`) | `JsonUnavailableError` |
