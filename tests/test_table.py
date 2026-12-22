@@ -1,3 +1,5 @@
+import collections
+import dataclasses
 import sqlite3
 
 import pytest
@@ -343,3 +345,131 @@ def test_extend_from_a_generator_that_uses_the_table():
             yield {"x": t.max("x") + 1, "new": 6}
         t.extend(rows())
         assert [(r["x"], r["new"]) for r in iter(t)] == [(1, None), (None, 5), (2, 6)]
+
+
+# --- t[condition].column = value ------------------------------------------------
+
+@pytest.fixture
+def abc():
+    with ss.Connection() as conn:
+        t = conn.table("t")
+        t.extend([{"x": 1}, {"x": 5}, {"x": 7}])
+        yield conn, t
+
+
+def test_assigning_an_attribute_updates_matching_rows(abc):
+    conn, t = abc
+    where = t[t.x > 4]
+    where.checked = True
+    where.something_else = 123
+    assert [(r["x"], r["checked"], r["something_else"]) for r in t] == [(1, None, None), (5, 1, 123), (7, 1, 123)]
+    where[t.x < 6].x = None  # a narrowed selection, and an existing column
+    assert [r["x"] for r in t] == [1, None, 7]
+
+
+def test_attribute_assignment_runs_the_same_sql_as_a_dict(abc):
+    conn, t = abc
+    t[t.x > 4].flag = 0  # adds the column
+    with conn.trace() as a:
+        t[t.x > 4].flag = 1
+    with conn.trace() as b:
+        t[t.x > 4] = {"flag": 1}
+    assert a.sql == b.sql and any("UPDATE" in s for s in a.sql)
+
+
+def test_each_assignment_matches_rows_again(abc):
+    conn, t = abc
+    where = t[t.x > 4]
+    where.x = 0
+    where.late = True
+    assert [r["late"] for r in t] == [None, None, None]
+
+
+@pytest.mark.parametrize("name", ["max", "update", "sql", "explain"])
+def test_selection_names_cannot_be_assigned(abc, name):
+    conn, t = abc
+    with pytest.raises(AttributeError, match="update"):
+        setattr(t[t.x > 4], name, 1)
+    assert t.columns == ["x"]
+    t[t.x > 4].update({name: 1})
+    assert t.columns == ["x", name]
+
+
+def test_attribute_assignment_checks_values_and_id(abc):
+    conn, t = abc
+    with pytest.raises(TypeError):
+        t[t.x > 4].tags = ["a"]
+    with pytest.raises(ValueError):
+        t[t.x > 4].id = 9
+    assert t.columns == ["x"]
+    with pytest.raises(sqlite3.OperationalError, match="read-only"):
+        ro = conn.table("t", mode="r")
+        ro[ro.x > 4].x = 1
+
+
+def test_assigning_to_the_whole_table_is_refused(abc):
+    conn, t = abc
+    with pytest.raises(AttributeError, match="which rows"):
+        t.x = 1
+    assert [r["x"] for r in t[t.x > 4]] == [5, 7]  # t.x is still the column
+
+
+# --- rows from keywords, dataclasses and namedtuples ------------------------------
+
+@dataclasses.dataclass
+class Point:
+    x: int
+    y: int = None
+
+
+Pair = collections.namedtuple("Pair", "x y")
+
+
+@pytest.fixture
+def empty():
+    with ss.Connection() as conn:
+        yield conn.table("t")
+
+
+def test_append_takes_columns_as_keywords(empty):
+    assert empty.append(x=5, y=2) == 1
+    assert empty.append(x=7, label="a") == 2
+    assert list(empty) == [{"id": 1, "x": 5, "y": 2, "label": None}, {"id": 2, "x": 7, "y": None, "label": "a"}]
+
+
+def test_any_name_works_as_a_keyword(empty):
+    empty.append(row=1, self=2, columns=3)
+    assert empty[1] == {"id": 1, "row": 1, "self": 2, "columns": 3}
+
+
+def test_keywords_add_to_a_row_and_win(empty):
+    row = {"x": 1, "y": 1}
+    empty.append(row, y=2, z=3)
+    empty.append(Point(4), y=5)
+    assert [(r["x"], r["y"], r["z"]) for r in empty] == [(1, 2, 3), (4, 5, None)]
+    assert row == {"x": 1, "y": 1}
+
+
+def test_dataclasses_namedtuples_and_dicts_mix(empty):
+    assert empty.extend([Point(5, 2), Pair(1, 9), {"x": 3}, Point(7)]) == [1, 2, 3, 4]
+    assert [(r["x"], r["y"]) for r in empty] == [(5, 2), (1, 9), (3, None), (7, None)]
+    assert empty.columns == ["x", "y"]
+
+
+@pytest.mark.parametrize("row", [(1, 2), [1, 2], 5, "x", object(), Point, None])
+def test_other_objects_are_not_rows(empty, row):
+    with pytest.raises(TypeError, match="row"):
+        empty.extend([row])
+    with pytest.raises(TypeError, match="row"):
+        empty.append(row)
+    assert len(empty) == 0 and empty.columns == []
+
+
+def test_nested_fields_and_id_are_refused(empty):
+    with pytest.raises(TypeError):
+        empty.append(Point(Point(1)))
+    with pytest.raises(TypeError, match="needs a row"):
+        empty.append()
+    with pytest.raises(ValueError, match="id"):
+        empty.append(id=1)
+    assert empty.append({}) == 1

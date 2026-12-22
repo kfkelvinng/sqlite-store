@@ -9,17 +9,37 @@ from sqlite_shelve import Connection
 
 with Connection() as conn:  # in memory, so each run starts empty
     t = conn.table("points")  # no schema: a column appears the first time a row uses it
-    t.extend([{"x": 5, "y": 2}, {"x": 1, "y": 9}, {"x": 7, "label": "a"}])
+    t.append(x=5, y=2)        # add one row
+    t.extend([{"x": 1, "y": 9}, {"x": 7, "label": "a"}])  # or several, as dicts
 
     print(list(t[(t.x > t.y) & (t.x > 3)]))        # [{'id': 1, 'x': 5, 'y': 2, 'label': None}]
     print(len(t[t.label.isnull()]))                # 2
     print([row["x"] for row in t[t.x.between(2, 8)]])  # [5, 7]
     print(t.max("x"), t[t.x > 3].mean("x"))         # 7 6.0, each one SQL query
 
-    t[t.x > 4] = {"checked": True}  # update the matching rows, adding a "checked" column
+    t[t.x > 4].checked = True       # update the matching rows, adding a "checked" column
+    t[t.x > 6] = {"checked": False, "label": "b"}  # or several columns at once
     del t[t.y > 8]                  # delete the matching rows
     t.create_index("x")             # queries on x can use the index; explain() shows if they do
     print(t.columns, len(t))        # ['x', 'y', 'label', 'checked'] 2
+```
+
+**Rows from your own classes.** `append()` and `extend()` also take dataclass objects and namedtuples; each field is a column:
+
+```python
+from dataclasses import dataclass
+from sqlite_shelve import Connection
+
+@dataclass
+class Point:
+    x: int
+    y: int = None
+    label: str = None
+
+with Connection() as conn:
+    t = conn.table("points")
+    t.extend([Point(5, 2), Point(1, 9), Point(7, label="a")])
+    print(t[3])  # {'id': 3, 'x': 7, 'y': None, 'label': 'a'}
 ```
 
 ## Supported operations
@@ -38,9 +58,11 @@ with Connection() as conn:  # in memory, so each run starts empty
 
 | Operation | What it does |
 |---|---|
-| `t.append(row)` | Add a row from a dict and return its integer `id`. Keys not seen before become new columns. |
-| `t.extend(rows)` | Add several rows; returns their ids. Much faster than calling `append` for each. |
-| `t[condition] = {"col": value}` | Update every matching row; new keys become new columns. |
+| `t.append(x=5, y=2)` | Add a row and return its integer `id`. Names not seen before become new columns. |
+| `t.append(row)` | The same from a dict, a dataclass object or a namedtuple. Use a dict for column names that aren't valid Python names. `t.append(row, day=3)` adds columns to the row, and they win over the row's own. |
+| `t.extend(rows)` | Add several rows, each a dict, a dataclass object or a namedtuple; returns their ids. Much faster than calling `append` for each. |
+| `t[condition].col = value` | Set one column on every matching row; a new name becomes a new column. Runs one `UPDATE` straight away. |
+| `t[condition] = {"a": 1, "b": 2}` | Set several columns in one `UPDATE`. Also for column names that aren't valid Python names or that clash with a selection's methods, like `max`. |
 | `t[row_id] = {...}` | Update one row; `KeyError` if there's no such id. |
 | `del t[condition]` | Delete every matching row. |
 | `del t[row_id]` | Delete one row; `KeyError` if there's no such id. |
@@ -114,7 +136,7 @@ with Connection() as conn:  # in memory, so each run starts empty
 
     with conn.trace() as statements:  # record every statement the block runs
         rows = list(sel)
-        t[t.x == 9] = {"flag": True}
+        t[t.x == 9].flag = True
     print(statements.sql[-1])  # UPDATE "points" SET "flag" = 1 WHERE ("x" = 9)
 
     logging.basicConfig(level=logging.DEBUG)  # trace() also logs each statement here
@@ -139,6 +161,8 @@ In a plan, `SEARCH ... USING INDEX` reads only the matching rows, and `SCAN` rea
 - **Booleans come back as integers.** `True` is stored and read back as `1`.
 - **`list(sel)` counts first.** Python's `list()` asks for `len()` before reading the rows, so it runs a `SELECT COUNT(*)` as well. `list(iter(sel))` and `for row in sel` run only the `SELECT`.
 - **One-sided ranges may not use an index.** Rows come back in `id` order, so for a condition like `t.x > 8` SQLite reads the table in that order instead of using an index on `x`. Equality, `between()` and `max()` / `min()` / `sum()` / `mean()` (which need no order) use the index. `explain()` and `trace(explain=True)` show which you get.
+- **A selection is looked up again for each assignment.** After `sel = t[t.x > 4]`, setting `sel.x = 0` means `sel` no longer matches those rows, so a following `sel.checked = True` misses them. Set both at once instead: `t[t.x > 4] = {"x": 0, "checked": True}`.
+- **Assign to a selection, not to a table or a row.** `t.checked = True` raises `AttributeError`, because it doesn't say which rows to change. `t[5]` is a plain dict, so use `t[5] = {"checked": True}` for one row.
 - **Use `sel.max("x")`, not `max(...)`.** Python's own `max()` and `min()` read every matching row into Python to compare them, and `max(sel)` raises `TypeError`, because rows are dicts.
 - **`max`, `min`, `sum` and `mean` are table methods,** so a column with one of those names needs `t["max"]`, as with `t["append"]`.
 - **Mixed types.** Columns have no type, and SQLite ranks numbers below all text, so `'7'` (text) counts as greater than `3`. Keep each column to one type.
