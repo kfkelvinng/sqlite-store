@@ -220,7 +220,7 @@ with Connection() as conn:
     print(t[3])  # {'id': 3, 'x': 7, 'y': None, 'label': 'a'}
 ```
 
-### Join tables
+### Join tables, shelves and documents
 
 `join()` matches the rows of two tables. Each result is a pair of rows:
 
@@ -246,6 +246,36 @@ with Connection() as conn:
 
     users.create_index("uid")    # index both sides of the match,
     orders.create_index("user")  # so filtered joins stay fast
+```
+
+A table can also be joined to a shelf by its keys, or to documents by any field. The second item is then the stored value:
+
+```python
+from sqlite_shelve import Connection
+
+with Connection() as conn:
+    pages = conn.shelve("pages")  # any Python objects
+    pages["/home"] = {"html": "<h1>Hi</h1>"}
+    hits = conn.table("hits")
+    hits.append(url="/home", ms=12)
+    hits.append(url="/new", ms=340)
+
+    for hit, page in hits.join(pages, hits.url == pages.key):
+        print(hit["ms"], page["html"])  # 12 <h1>Hi</h1>
+
+    # rows with nothing stored yet: the work still to do
+    todo = hits.join(pages, hits.url == pages.key, how="left")[pages.key == None]
+    print([hit["url"] for hit, _ in todo])  # ['/new']
+
+    people = conn.documents("people")  # JSON, matched by any field
+    people["p1"] = {"email": "ann@example.com", "address": {"city": "HK"}}
+    logins = conn.table("logins")
+    logins.append(email="ann@example.com", day=1)
+
+    seen = logins.join(people, logins.email == people.field("email"))
+    for login, person in seen[people.field("address.city") == "HK"]:
+        print(login["day"], person["address"]["city"])  # 1 HK
+    print(list(seen.select(logins.day, people.key)))  # [(1, 'p1')]
 ```
 
 A filtered join on indexed columns is much faster than a Python loop. To read everything, a loop over a dict is faster. More in [table.md](doc/table.md#joins).

@@ -337,7 +337,7 @@ class Connection:
     def table_info(self, table_name):
         return self._conn.execute(f"PRAGMA table_info({_quote(table_name)})").fetchall()
 
-from typing import Any, Iterator, Mapping, MutableMapping, Optional, Tuple, TypeVar
+from typing import Any, Iterator, Mapping, MutableMapping, Optional, Tuple, TypeVar, Union
 
 V = TypeVar('V')
 
@@ -386,6 +386,11 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
         if row is None:
             raise KeyError(item)
         return self._decode(row[0])
+
+    @property
+    def key(self) -> "Expr":
+        """This shelf's keys, for joining a table to it: hits.join(pages, hits.url == pages.key)."""
+        return _Key(self)
 
     def __iter__(self):
         return self.keys()
@@ -522,6 +527,20 @@ class JsonShelve(SqliteShelve[Any]):
             return self._find_sql(criteria, paths)
         return self._find_python(criteria)
 
+    def field(self, name: str) -> "Expr":
+        """A field of these documents, dotted if nested, for joining a table to it.
+
+        logins.join(people, logins.email == people.field("email")). Uses the index
+        from create_index(name). Needs SQLite's JSON functions, and otherwise
+        raises JsonUnavailableError; joining on .key works without them.
+        """
+        path = _json_path(name)
+        if not self._conn_sh.sql_json:
+            raise JsonUnavailableError(
+                f"Can't join on the field {name!r} without SQLite's JSON functions, which this connection "
+                "doesn't have or was told not to use (sql_json=False). Join on .key instead, or use find().")
+        return _Field(self, path)
+
     def _find_sql(self, criteria, paths):
         conditions, params = [], []
         for field, value in criteria.items():
@@ -637,7 +656,7 @@ class Expr:
 
     # comparisons; == None and != None become IS NULL / IS NOT NULL
     def __eq__(self, other):
-        return _Op("({} IS NULL)", self) if other is None else _Op("({} = {})", self, other)
+        return _Op("({} IS NULL)", self) if other is None else _match(_Op("({} = {})", self, other))
 
     def __ne__(self, other):
         return _Op("({} IS NOT NULL)", self) if other is None else _Op("({} != {})", self, other)
@@ -670,7 +689,7 @@ class Expr:
         values = list(values)
         if not values:
             return _Op("(0)")
-        return _Op("({} IN (" + ", ".join("{}" for _ in values) + "))", self, *values)
+        return _match(_Op("({} IN (" + ", ".join("{}" for _ in values) + "))", self, *values))
 
     def between(self, low, high) -> "Expr":
         """True where low <= value <= high."""
@@ -729,6 +748,58 @@ class _Op(Expr):
                 parts.append("?")
                 params.append(o)
         return self.template.format(*parts), params
+
+
+class _Key(Expr):
+    """A shelf's or document's key, in a join."""
+
+    def __init__(self, store: SqliteShelve):
+        self.store = store
+
+    def _leaves(self):
+        yield self
+
+    def _alias(self, columns) -> str:
+        if not isinstance(columns, _JoinScope):
+            raise TypeError(f".key and .field() of {self.store.table_name!r} only work in a join with that shelf")
+        return columns[self.store][0]
+
+    def _compile(self, columns, inline=False):
+        return f"{self._alias(columns)}.NAME", []
+
+
+class _Field(_Key):
+    """A field of a JSON document, in a join."""
+    _sql = "json_extract({}.DATA, '{}')"  # as in create_index, so SQLite can use that index
+
+    def __init__(self, store: JsonShelve, path: str):
+        self.store, self.path = store, path
+
+    def _compile(self, columns, inline=False):
+        return self._sql.format(self._alias(columns), self.path), []
+
+
+class _IsScalar(_Field):
+    """True where a field holds a single value, not an object or array."""
+    _sql = "(json_type({}.DATA, '{}') NOT IN ('object', 'array'))"
+
+
+def _match(op: _Op) -> Expr:
+    """An equality test, made false for objects and arrays: SQLite reads them as JSON text, which could equal a string."""
+    result: Expr = op
+    for o in op.operands:
+        if isinstance(o, _Field):
+            result = result & _IsScalar(o.store, o.path)
+    return result
+
+
+def _matches_id_to_key(expr) -> bool:
+    """Whether expr compares a table's id with a shelf's key, which SQLite would do as numbers: 2 = '02'."""
+    if not isinstance(expr, _Op):
+        return False
+    is_id = any(isinstance(o, _Col) and o.name.lower() == "id" for o in expr.operands)
+    is_key = any(type(o) is _Key for o in expr.operands)
+    return (is_id and is_key) or any(_matches_id_to_key(o) for o in expr.operands)
 
 
 class _InSelection(Expr):
@@ -914,10 +985,13 @@ class Table(_Store):
         """The first count rows. See Selection.limit."""
         return Selection(self, None).limit(count)
 
-    def join(self, other: "Table", on: Expr, how: str = "inner") -> "Join":
+    def join(self, other: Union["Table", SqliteShelve], on: Expr, how: str = "inner") -> "Join":
         """Match these rows with rows of another table: orders.join(users, orders.user == users.uid).
 
-        Gives pairs of rows. how="left" also keeps rows with no match, paired with None.
+        other can also be a shelf or documents: hits.join(pages, hits.url == pages.key), or
+        logins.join(people, logins.email == people.field("email")).
+
+        Gives pairs of rows; for a shelf or documents, the second item is the stored value. how="left" also keeps rows with no match, paired with None.
         To join a table to itself, open it twice. See Join.
         """
         return Join([self], [], None).join(other, on, how)
@@ -1099,7 +1173,7 @@ class Selection:
 
 
 class _JoinScope:
-    """How each table in a join is named in its SQL, and which columns it has."""
+    """How each table or shelf in a join is named in its SQL, and which columns it has."""
 
     def __init__(self, stores):
         self._entries = []
@@ -1109,7 +1183,8 @@ class _JoinScope:
             while alias.lower() in used:  # a table joined to itself
                 alias, n = f"{store.table_name}_{n}", n + 1
             used.add(alias.lower())
-            self._entries.append((store, _quote(alias), ["id"] + store.columns))
+            columns = ["id"] + store.columns if isinstance(store, Table) else ["NAME", "DATA"]
+            self._entries.append((store, _quote(alias), columns))
 
     def __iter__(self):
         return iter(self._entries)
@@ -1122,10 +1197,11 @@ class _JoinScope:
 
 
 class Join:
-    """Rows of two or more tables that match each other, as tuples. Nothing runs until you use it.
+    """Rows of a table and the rows, or shelf values, that match them, as tuples. Nothing runs until you use it.
 
     for order, user in orders.join(users, orders.user == users.uid)[users.city == "HK"]: ...
-    Pairs are in id order of the first table, then of the second.
+    Pairs are in id order of the first table, then of the second. Shelf and document
+    values come in the order they were stored.
     """
 
     def __init__(self, stores: list, ons: list, condition: Optional[Expr]):
@@ -1141,20 +1217,24 @@ class Join:
         """expr, if it is an expression over the tables in this join."""
         if not isinstance(expr, Expr):
             raise TypeError(f"{what} must be an expression, such as orders.user == users.uid, not {expr!r}")
+        if _matches_id_to_key(expr):
+            raise TypeError('can\'t compare id with a shelf key: SQLite would compare them as numbers, so 2 would '
+                            'match "2" and "02". Store the key as text in a column of the table')
         for leaf in expr._leaves():
             if any(leaf.store is s for s in self._stores):
                 continue
             name = leaf.store.table_name
             if any(name == s.table_name for s in self._stores):
-                raise ValueError(f"this column of {name!r} comes from another conn.table({name!r}) object; "
+                raise ValueError(f"part of this expression comes from another object for {name!r}; "
                                  "use the one that was joined")
             raise ValueError(f"{name!r} isn't part of this join")
         return expr
 
-    def join(self, other: Table, on: Expr, how: str = "inner") -> "Join":
-        """Match with one more table, which adds an item to each tuple. See Table.join."""
-        if not isinstance(other, Table):
-            raise TypeError(f"join() needs a table from conn.table(), not {other!r}")
+    def join(self, other: Union[Table, SqliteShelve], on: Expr, how: str = "inner") -> "Join":
+        """Match with one more table, shelf or documents, which adds an item to each tuple. See Table.join."""
+        if not isinstance(other, (Table, SqliteShelve)):
+            raise TypeError("join() needs a store from conn.table(), conn.shelve() or conn.documents(), "
+                            f"not {type(other).__name__}")
         if how not in ("inner", "left"):
             raise ValueError(f'how must be "inner" or "left", not {how!r}')
         if any(other is s for s in self._stores):
@@ -1206,7 +1286,8 @@ class Join:
                 params += p
         source, p = self._from(scope, inline)
         # + keeps SQLite from choosing its plan to suit the order, which can mean not using an index
-        order = ", ".join(f'+{alias}."id"' for _, alias, _ in scope)
+        order = ", ".join(f'+{alias}."id"' if isinstance(store, Table) else f"+{alias}.rowid"
+                          for store, alias, _ in scope)
         return f"SELECT {', '.join(parts)}{source} ORDER BY {order}", params + p
 
     def _execute(self, sql: str, params: list) -> sqlite3.Cursor:
@@ -1214,16 +1295,29 @@ class Join:
 
     def __iter__(self) -> Iterator[tuple]:
         scope = _JoinScope(self._stores)
-        slices, start = [], 0
-        for _, _, columns in scope:
-            slices.append((columns, start, start + len(columns)))
+        readers, start = [], 0
+        for store, _, columns in scope:
+            readers.append((store._decode if isinstance(store, SqliteShelve) else None,
+                            columns, start, start + len(columns)))
             start += len(columns)
-        # a table's first column is its id, which is only missing when a left join found no match
-        return (tuple(None if row[a] is None else dict(zip(columns, row[a:b])) for columns, a, b in slices)
-                for row in self._execute(*self._select(scope)))
+
+        def items(row):
+            for decode, columns, a, b in readers:
+                if row[a] is None:  # the id or key, only missing when a left join found no match
+                    yield None
+                elif decode:
+                    yield decode(row[a + 1])
+                else:
+                    yield dict(zip(columns, row[a:b]))
+
+        return (tuple(items(row)) for row in self._execute(*self._select(scope)))
 
     def select(self, *columns: Expr) -> Iterator[tuple]:
-        """Only these columns or expressions, as plain tuples: join.select(orders.total, users.city)."""
+        """Only these columns or expressions, as plain tuples: join.select(orders.total, users.city).
+
+        A shelf's .key and a document's .field() work too, without loading the stored values.
+        A field that holds an object or array comes back as JSON text.
+        """
         if not columns:
             raise TypeError("select() needs at least one column, such as select(orders.total, users.city)")
         for column in columns:

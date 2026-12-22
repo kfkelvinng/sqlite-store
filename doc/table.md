@@ -150,7 +150,50 @@ with Connection() as conn:
 - **Rows arrive once all matches are found,** because they are sorted at the end.
 - **Use the same objects throughout.** `a.x` belongs to the object `a`, so a column from another `conn.table("a")` raises `ValueError`. That is how to join a table to itself: `staff, bosses = conn.table("emp"), conn.table("emp")`, then `staff.join(bosses, staff.boss == bosses.id)`.
 - **Types must match.** The number `5` doesn't equal the text `"5"`, except when one side is `id`.
-- **Joins only read.** Setting a column on one raises `AttributeError`. Both tables must come from the same `Connection`.
+- **Joins only read.** Setting a column on one raises `AttributeError`. All of its stores must come from the same `Connection`.
+
+### Joins to shelves and documents
+
+```python
+from sqlite_shelve import Connection
+
+with Connection() as conn:
+    pages = conn.shelve("pages")  # any Python objects
+    pages["/home"] = {"html": "<h1>Hi</h1>"}
+    hits = conn.table("hits")
+    hits.append(url="/home", ms=12)
+    hits.append(url="/new", ms=340)
+
+    for hit, page in hits.join(pages, hits.url == pages.key):
+        print(hit["ms"], page["html"])  # 12 <h1>Hi</h1>
+
+    # rows with nothing stored yet: the work still to do
+    todo = hits.join(pages, hits.url == pages.key, how="left")[pages.key == None]
+    print([hit["url"] for hit, _ in todo])  # ['/new']
+
+    people = conn.documents("people")  # JSON, matched by any field
+    people["p1"] = {"email": "ann@example.com", "address": {"city": "HK"}}
+    logins = conn.table("logins")
+    logins.append(email="ann@example.com", day=1)
+
+    seen = logins.join(people, logins.email == people.field("email"))
+    for login, person in seen[people.field("address.city") == "HK"]:
+        print(login["day"], person["address"]["city"])  # 1 HK
+    print(list(seen.select(logins.day, people.key)))  # [(1, 'p1')]
+```
+
+| Operation | What it does |
+|---|---|
+| `t.join(shelf, t.x == shelf.key)` | Pairs of `(row, stored value)`. `shelf.key` works for documents too. |
+| `t.join(docs, t.x == docs.field("a.b"))` | Match on a field of the documents, dotted if nested. Uses the index from `docs.create_index("a.b")`. |
+| `j.select(t.x, shelf.key)` | Get the key as well, or avoid loading the stored values. A field holding an object or array comes back as JSON text. |
+
+- **Keys are text.** The number `5` in a table doesn't match the key `"5"`, so store keys as text. Comparing `id` with a key raises `TypeError`, because SQLite would compare them as numbers and match `2` with `"02"`.
+- **You can't filter on what's inside a shelf value,** because SQLite can't read pickles. Use documents, or copy the field into a table column.
+- **Each match loads its own copy of the stored value,** even when several rows share a key.
+- **Objects and arrays match nothing** when a field is compared with `==` or `isin()`.
+- **`docs.field()` needs SQLite's JSON functions** and raises `JsonUnavailableError` without them. `docs.key` always works.
+- **The first store is always a table.**
 
 ### Seeing the SQL
 

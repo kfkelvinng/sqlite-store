@@ -152,3 +152,106 @@ def test_read_only_tables_can_be_joined(shop):
 def test_single_table_queries_still_take_another_objects_columns(shop):
     conn, orders, users = shop
     assert len(orders[conn.table("orders").total > 20]) == 2
+
+
+# --- joins to shelves and documents ---------------------------------------------
+
+@pytest.fixture
+def site():
+    with ss.Connection() as conn:
+        pages, people, hits = conn.shelve("pages"), conn.documents("people"), conn.table("hits")
+        pages.update({"/a": {1, 2}, "/b": None, "/unused": 0})
+        people.update({"p1": {"email": "ann", "address": {"city": "HK"}}, "p2": {"email": "bob"}, "p3": [1]})
+        hits.extend([{"url": "/b", "who": "ann"}, {"url": "/a", "who": "bob"},
+                     {"url": "/new", "who": "cy"}, {"url": "/a", "who": "ann"}])
+        yield conn, hits, pages, people
+
+
+def test_join_to_a_shelf_gives_stored_values(site):
+    conn, hits, pages, people = site
+    j = hits.join(pages, hits.url == pages.key)
+    assert [(h["id"], v) for h, v in j] == [(1, None), (2, {1, 2}), (4, {1, 2})] and len(j) == 3
+    assert [h["id"] for h, _ in j[pages.key == "/a"]] == [2, 4]
+    assert list(j.select(pages.key, hits.id)) == [("/b", 1), ("/a", 2), ("/a", 4)]
+
+
+def test_left_join_finds_rows_with_nothing_stored(site):
+    conn, hits, pages, people = site
+    j = hits.join(pages, hits.url == pages.key, how="left")
+    assert [h["url"] for h, _ in j[pages.key == None]] == ["/new"]  # noqa: E711  (not "/b", which stores None)
+    assert [v for _, v in j] == [None, {1, 2}, None, {1, 2}]
+
+
+def test_join_to_documents(site):
+    conn, hits, pages, people = site
+    j = hits.join(people, hits.who == people.field("email"))
+    assert [(h["id"], d["email"]) for h, d in j] == [(1, "ann"), (2, "bob"), (4, "ann")]
+    assert [h["id"] for h, _ in j[people.field("address.city") == "HK"]] == [1, 4]
+    assert list(j.select(hits.id, people.key, people.field("address.city"))) == [
+        (1, "p1", "HK"), (2, "p2", None), (4, "p1", "HK")]
+
+
+def test_all_three_kinds_of_store_in_one_join(site):
+    conn, hits, pages, people = site
+    j = hits.join(pages, hits.url == pages.key).join(people, people.field("email") == hits.who)
+    assert [(h["id"], v, d["email"]) for h, v, d in j] == [(1, None, "ann"), (2, {1, 2}, "bob"), (4, {1, 2}, "ann")]
+
+
+def test_document_join_uses_the_field_index(site):
+    conn, hits, pages, people = site
+    index = people.create_index("email")
+    plan = str(hits.join(people, hits.who == people.field("email"))[hits.id == 1].explain())
+    assert index in plan
+
+
+def test_objects_and_arrays_do_not_match_their_json_text():
+    with ss.Connection() as conn:
+        t, docs = conn.table("t"), conn.documents("d")
+        t.extend([{"k": '{"a":1}'}, {"k": "[1]"}, {"k": "x"}, {"k": 1}])
+        docs.update({"o": {"r": {"a": 1}}, "l": {"r": [1]}, "s": {"r": "x"}, "n": {"r": None}, "i": {"r": 1}})
+        field = docs.field("r")
+        for on in (t.k == field, field == t.k, t.k.isin([field]), field.isin([t.k])):
+            assert list(t.join(docs, on).select(t.id, docs.key)) == [(3, "s"), (4, "i")]
+
+
+def test_id_cannot_be_compared_with_a_key():
+    with ss.Connection() as conn:
+        t, shelf = conn.table("t"), conn.shelve("s")
+        t.append(k="2")
+        shelf["2"] = shelf["02"] = 0
+        assert len(t.join(shelf, t.k == shelf.key)) == 1
+        for on in (t.id == shelf.key, (shelf.key == t["id"]) & (t.k == "2"), ~(t.id != shelf.key)):
+            with pytest.raises(TypeError, match="can't compare id"):
+                t.join(shelf, on)
+        with pytest.raises(TypeError, match="can't compare id"):
+            t.join(shelf, t.k == shelf.key)[t.id == shelf.key]
+
+
+def test_without_json_functions_keys_still_join():
+    with ss.Connection(sql_json=False) as conn:
+        t, docs = conn.table("t"), conn.documents("d")
+        t.append(k="a")
+        docs["a"] = {"x": 1}
+        assert [d for _, d in t.join(docs, t.k == docs.key)] == [{"x": 1}]
+        with pytest.raises(ss.JsonUnavailableError, match="Join on .key"):
+            docs.field("x")
+
+
+def test_bad_shelf_joins(site):
+    conn, hits, pages, people = site
+    with pytest.raises(TypeError, match="only work in a join"):
+        list(hits[pages.key == "/a"])
+    with pytest.raises(ValueError, match="isn't part"):
+        hits.join(pages, hits.who == people.field("email"))
+    with pytest.raises(ValueError, match="invalid field"):
+        people.field("a'b")
+    with pytest.raises(ValueError, match="use the one that was joined"):
+        hits.join(pages, hits.url == conn.shelve("pages").key)
+
+
+def test_a_shelf_stored_with_awkward_names_joins():
+    with ss.Connection() as conn:
+        t, shelf = conn.table("T"), conn.shelve('my "pages"')
+        t.append(url="/a")
+        shelf["/a"] = 1
+        assert [v for _, v in t.join(shelf, t.url == shelf.key)] == [1]
