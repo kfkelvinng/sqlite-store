@@ -129,9 +129,10 @@ with Connection("store.db") as conn:
 
     saving = members.build_dictionary()  # new values use it from now on
     print(saving > 0.5)                  # True: they take less than half the space
+    members.recompress()                 # optional: rewrite the values already stored
 ```
 
-In tests, new values took about 75% less space for small records and 57% less for short HTML pages, but only about 15 to 20% less for pages of 26 KB. Versions up to 0.6.0 can't read values stored this way. More in [compression.md](doc/compression.md).
+In tests, new values took about 75% less space for small records and 57% less for short HTML pages, but only about 15 to 20% less for pages of 26 KB. Versions up to 0.6.0 can't read values stored this way. After `recompress()`, the file itself shrinks once you run SQLite's `VACUUM`. More in [compression.md](doc/compression.md).
 
 **Type hints.** Annotate a shelve with its value type, and type checkers such as mypy check what you store and read:
 

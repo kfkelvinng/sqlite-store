@@ -541,6 +541,50 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
         self._save_dictionary(candidates[sizes.index(size)][0])
         return 1 - size / plain
 
+    def recompress(self) -> int:
+        """Rewrite the stored values in this shelf's current compression, where that is smaller.
+
+        That means its newest dictionary, or gzip at this shelf's compresslevel
+        if it has none. Returns how many bytes smaller the values are now. The
+        file itself shrinks only after an SQLite VACUUM; until then, new writes
+        reuse the space.
+
+        Saves as it goes, along with any earlier unflushed writes on this
+        connection, and lets other connections write in between. If it's
+        interrupted, call it again: values already done are skipped quickly.
+        """
+        self._check_compresses("recompress")
+        self._load_dictionary()
+        conn, name = self._conn, self._sql_name
+        self._conn_sh.flush()
+        last, saved = 0, 0
+        end, = conn.execute(f"SELECT MAX(rowid) FROM {name}").fetchone()
+        while end is not None and last < end:
+            # Read and rewrite under one write lock, so another process's update can't be undone
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                stop = time.monotonic() + 0.05
+                while last < end and time.monotonic() < stop:
+                    row = conn.execute(f"SELECT rowid, substr(DATA, 1, 6) FROM {name} "
+                                       "WHERE rowid > ? ORDER BY rowid LIMIT 1", [last]).fetchone()
+                    if row is None:
+                        last = end
+                        break
+                    last = row[0]
+                    if self._dictionary is not None and _dictionary_checksum(row[1]) == self._dictionary:
+                        continue
+                    old, = conn.execute(f"SELECT DATA FROM {name} WHERE rowid = ?", [last]).fetchone()
+                    new = self._compress(self._decompress(old))
+                    if len(new) < len(old):
+                        conn.execute(f"UPDATE {name} SET DATA = ? WHERE rowid = ?", [new, last])
+                        saved += len(old) - len(new)
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
+            time.sleep(0.01)  # SQLite has no queue for the lock, so give waiting writers a chance
+        return saved
+
     def _save_dictionary(self, zdict: bytes):
         """Add a dictionary to the file and commit, so it is there before any value needs it."""
         conn = self._conn
@@ -656,6 +700,10 @@ class JsonShelve(SqliteShelve[Any]):
     def build_dictionary(self) -> float:
         """Not available: documents aren't compressed, so that SQLite can query them."""
         raise TypeError("documents aren't compressed, so they can't use a compression dictionary")
+
+    def recompress(self) -> int:
+        """Not available: documents aren't compressed, so that SQLite can query them."""
+        raise TypeError("documents aren't compressed, so there is nothing to recompress")
 
     def _encode(self, value):
         # allow_nan=False: NaN and Infinity are not valid JSON, and SQLite rejects them
