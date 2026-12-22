@@ -343,3 +343,70 @@ def test_extend_from_a_generator_that_uses_the_table():
             yield {"x": t.max("x") + 1, "new": 6}
         t.extend(rows())
         assert [(r["x"], r["new"]) for r in iter(t)] == [(1, None), (None, 5), (2, 6)]
+
+
+# --- t[condition].column = value ------------------------------------------------
+
+@pytest.fixture
+def abc():
+    with ss.Connection() as conn:
+        t = conn.table("t")
+        t.extend([{"x": 1}, {"x": 5}, {"x": 7}])
+        yield conn, t
+
+
+def test_assigning_an_attribute_updates_matching_rows(abc):
+    conn, t = abc
+    where = t[t.x > 4]
+    where.checked = True
+    where.something_else = 123
+    assert [(r["x"], r["checked"], r["something_else"]) for r in t] == [(1, None, None), (5, 1, 123), (7, 1, 123)]
+    where[t.x < 6].x = None  # a narrowed selection, and an existing column
+    assert [r["x"] for r in t] == [1, None, 7]
+
+
+def test_attribute_assignment_runs_the_same_sql_as_a_dict(abc):
+    conn, t = abc
+    t[t.x > 4].flag = 0  # adds the column
+    with conn.trace() as a:
+        t[t.x > 4].flag = 1
+    with conn.trace() as b:
+        t[t.x > 4] = {"flag": 1}
+    assert a.sql == b.sql and any("UPDATE" in s for s in a.sql)
+
+
+def test_each_assignment_matches_rows_again(abc):
+    conn, t = abc
+    where = t[t.x > 4]
+    where.x = 0
+    where.late = True
+    assert [r["late"] for r in t] == [None, None, None]
+
+
+@pytest.mark.parametrize("name", ["max", "update", "sql", "explain"])
+def test_selection_names_cannot_be_assigned(abc, name):
+    conn, t = abc
+    with pytest.raises(AttributeError, match="update"):
+        setattr(t[t.x > 4], name, 1)
+    assert t.columns == ["x"]
+    t[t.x > 4].update({name: 1})
+    assert t.columns == ["x", name]
+
+
+def test_attribute_assignment_checks_values_and_id(abc):
+    conn, t = abc
+    with pytest.raises(TypeError):
+        t[t.x > 4].tags = ["a"]
+    with pytest.raises(ValueError):
+        t[t.x > 4].id = 9
+    assert t.columns == ["x"]
+    with pytest.raises(sqlite3.OperationalError, match="read-only"):
+        ro = conn.table("t", mode="r")
+        ro[ro.x > 4].x = 1
+
+
+def test_assigning_to_the_whole_table_is_refused(abc):
+    conn, t = abc
+    with pytest.raises(AttributeError, match="which rows"):
+        t.x = 1
+    assert [r["x"] for r in t[t.x > 4]] == [5, 7]  # t.x is still the column

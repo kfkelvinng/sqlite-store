@@ -749,6 +749,14 @@ class Table(_Store):
             raise AttributeError(name)
         return _Col(name)
 
+    def __setattr__(self, name: str, value):
+        # without this, t.x = 1 would change no rows and hide the column x
+        if name.startswith("_") or name == "table_name" or hasattr(type(self), name):
+            return super().__setattr__(name, value)
+        raise AttributeError(
+            f"t.{name} = ... doesn't say which rows to change. Use t[condition].{name} = value, "
+            f"or t[row_id] = {{{name!r}: value}} for one row")
+
     # writing
     def _check_row(self, row: Mapping):
         if "id" in row:
@@ -863,10 +871,23 @@ class Table(_Store):
 
 
 class Selection:
-    """The rows of a table that match a condition. Nothing runs until you use it."""
+    """The rows of a table that match a condition. Nothing runs until you use it.
+
+    sel.checked = True sets that column on every matching row, at once.
+    """
 
     def __init__(self, table: Table, condition: Optional[Expr], columns: Optional[list] = None):
         self._table, self._condition, self._columns = table, condition, columns
+
+    def __setattr__(self, name: str, value):
+        """sel.x = value: set the column x on every matching row, like sel.update({"x": value})."""
+        if name.startswith("_"):
+            super().__setattr__(name, value)
+        elif hasattr(type(self), name):
+            raise AttributeError(f"{name!r} is part of Selection, so it can't be set as a column this way. "
+                                 f"Use .update({{{name!r}: value}})")
+        else:
+            self.update({name: value})
 
     def __getitem__(self, key):
         """sel[condition]: narrow further. sel[["x", "y"]]: only those columns."""
