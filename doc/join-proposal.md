@@ -1,6 +1,6 @@
 # Proposal: joins and better use of indexes
 
-**Status: built.** See [table.md](table.md#joins) for how it works now; this page keeps the reasons and measurements. The examples use the 0.5.0 table syntax and ran against a throwaway prototype.
+**Status: built.** See [table.md](table.md#joins) for how it works now; this page is the original proposal, kept for its reasons and measurements, so it still describes the work as something to do. The examples use the 0.5.0 table syntax and ran against a throwaway prototype.
 
 Tables can already be indexed and filtered, but combining two stores means writing a Python loop. This proposes:
 
@@ -150,6 +150,8 @@ The `+` tells SQLite not to plan around the sort. Rows come back in the same ord
 
 ## Decisions to make
 
+The suggestions were all adopted.
+
 | Question | Suggestion | Alternative |
 |---|---|---|
 | What does each result look like? | A tuple, `(order, user)` | One merged dict, but both sides have an `id`, so names would clash |
@@ -158,7 +160,7 @@ The `+` tells SQLite not to plan around the sort. Rows come back in the same ord
 
 ## Plan
 
-One PR each, with tests and docs, and usage examples in the README:
+All three are done, in 0.6.0. One PR each, with tests and docs, and usage examples in the README:
 
 1. `order_by()` and `limit()`.
 2. Table-to-table `join()`, `select()`, and the `uses_index` fix.

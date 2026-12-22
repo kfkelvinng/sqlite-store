@@ -24,7 +24,7 @@ with Connection("store.db") as conn:
 
 ## Supported operations
 
-`docs` below is a document shelve from `conn.documents()`. Every operation works the same whether queries run in SQL or in Python, except `create_index()`.
+`docs` below is a document shelve from `conn.documents()`. Every operation works the same whether queries run in SQL or in Python, except `create_index()` and `docs.field()`, which need SQLite's JSON functions.
 
 ### Opening
 
@@ -61,7 +61,7 @@ with Connection("store.db") as conn:
 | `docs.find(field=value, ...)` | Yield `(name, doc)` for documents where every field equals its value. Values must be `str`, `int`, `float`, `bool` or `None`. |
 | `docs.find({"address.city": "HK"})` | Same, with dotted names for nested fields. Can be combined with keyword fields. |
 | `docs.find()` | No conditions: yield every document. |
-| `docs.key`, `docs.field("a.b")` | The key, or a field, for joining a table to these documents: `t.join(docs, t.email == docs.field("email"))`. See [table.md](table.md#joins-to-shelves-and-documents). |
+| `docs.key`, `docs.field("a.b")` | The key, or a field, for joining a table to these documents: `t.join(docs, t.email == docs.field("email"))`. See [table.md](table.md#joins-to-shelves-and-documents). `docs.field()` needs SQL JSON: otherwise raises `JsonUnavailableError`. `docs.key` always works. |
 | `docs.create_index(field)` | Index a field, dotted names included, so `find()` on it skips the full scan. Returns the index name (`<table>__<field>`); calling it again is harmless. Needs SQL JSON: otherwise raises `JsonUnavailableError`. |
 
 ### Saving and locking
@@ -80,8 +80,8 @@ with Connection("store.db") as conn:
 | `KeyError` | Reading, `del`, `pop()` or `popitem()` with no such document. |
 | `TypeError` / `ValueError` from storing | The value isn't valid JSON. |
 | `TypeError` from `find()` | A condition's value is a dict, list or other non-scalar. |
-| `ValueError` from `find()` / `create_index()` | A field name is empty, or contains `'`, `"`, `\` or an empty part like `a..b`. |
-| `JsonUnavailableError` | `create_index()` without SQL JSON, or `Connection(sql_json=True)` on an SQLite without JSON. The message says why and what to do. |
+| `ValueError` from `find()` / `create_index()` / `field()` | A field name is empty, or contains `'`, `"`, `\` or an empty part like `a..b`. |
+| `JsonUnavailableError` | `create_index()` or `field()` without SQL JSON, or `Connection(sql_json=True)` on an SQLite without JSON. The message says why and what to do. |
 | `sqlite3.OperationalError: database is locked` | Another connection held the write lock for longer than `timeout`. |
 
 ## How it works

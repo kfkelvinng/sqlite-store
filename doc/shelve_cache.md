@@ -1,5 +1,5 @@
 
-### Cache preprocessing in a PyTorch `Dataset`
+# Cache preprocessing in a PyTorch `Dataset`
 
 Decoding and transforming images in `__getitem__` repeats the same work every epoch. Instead, save each preprocessed tensor in a shelve the first time. Later epochs read it from the cache, all DataLoader workers share one file, and if training crashes, the rerun only preprocesses what's missing. PyTorch is only needed by this example, not by sqlite-store.
 

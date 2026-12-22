@@ -4,13 +4,13 @@
 
 ## Summary
 
-sqlite-store is the only library here that combines **typed shelves, several tables in one file, and built-in compression**. It still falls behind on **features like expiry, locking and querying values** that the stronger alternatives have. Two problems found while writing this, with writes from several processes and with packaging, have since been fixed.
+sqlite-store is the only library here that combines **typed shelves, built-in compression, and rows and JSON documents you can query and join**, all in one file. It still falls behind on **cache features, such as expiry and size limits, and on locks**, which diskcache has. Two problems found while first writing this, with writes from several processes and with packaging, have since been fixed.
 
 ## The libraries
 
 | Library | What it is | Status |
 |---|---|---|
-| **sqlite-store** | Typed dict-like shelves, several tables per file, values pickled and gzip-compressed, plus JSON document shelves | Active, ~820 lines |
+| **sqlite-store** | Typed dict-like shelves (pickled and gzip-compressed), JSON documents, and tables of rows with queries and joins, all in one file | Active, ~1,350 lines |
 | **[Yelp/sqlite3dbm](https://github.com/Yelp/sqlite3dbm)** | A dbm-style key-value store with a `shelve` wrapper | Python 2 only, untouched since 2011 |
 | **Python's `shelve` + `dbm.sqlite3`** | Built into Python from 3.13, where new dbm files use SQLite by default | Maintained; not available before 3.13 |
 | **[sqlitedict](https://github.com/piskvorky/sqlitedict)** | The best-known "dict stored in SQLite" package | Mature, widely used |
@@ -24,7 +24,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 | Typed values (`SqliteShelve[MyType]`) | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Several tables in one file | ✅ | ❌ | ❌ | ✅ | ❌ |
 | Built-in compression | ✅ gzip | ❌ | ❌ | Do-it-yourself | ✅ (JSON + zlib option) |
-| Pluggable serializer (JSON etc., not just pickle) | ❌ | ❌ | ❌ | ✅ | ✅ |
+| Pluggable serializer (JSON etc., not just pickle) | Partial (`documents()` stores JSON; shelves always use pickle) | ❌ | ❌ | ✅ | ✅ |
 | Open modes `r` / `w` / `c` / `n` | Partial (`rw` or read-only) | ✅ | ✅ | ✅ | n/a |
 | Choose per-write or batched commits | Batched only | Per-write only | Per-write only | ✅ either | Per-write, plus `transact()` |
 | Safe with several threads | ❌ (one connection per thread) | ❌ | ❌ | ✅ (one background writer thread) | ✅ |
@@ -37,6 +37,7 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 | Batch get by many keys | ❌ | ✅ `get_many` | ❌ | ❌ | ❌ |
 | Fast bulk `update` / `clear` | ✅ (`update` spends most of its time compressing) | ✅ | ✅ | ✅ | ✅ |
 | Query by value | ✅ `table()`: comparisons, `&` `\|` `~`, arithmetic, ranges ([table.md](doc/table.md)); `documents().find()`: equality on JSON fields ([json.md](doc/json.md)) | ❌ | ❌ | ❌ | Tags only |
+| Sort by value, and join stores | ✅ `order_by()`, `join()` ([table.md](doc/table.md#joins)) | ❌ | ❌ | ❌ | ❌ |
 | Tests | ✅ pytest, CI on Linux and Windows | ✅ 49 tests | ✅ CPython's tests | ✅ | ✅ extensive |
 
 ## Side by side with Yelp's sqlite3dbm
@@ -47,22 +48,24 @@ sqlite-store is the only library here that combines **typed shelves, several tab
 |---|---|---|
 | Python | 3.9+ (tested on 3.9 to 3.13) | 2.5–2.7 only (does not import on Python 3) |
 | Last updated | 2026 | 2011 |
-| Size | ~820 lines, one file | ~610 lines (`dbm.py` + `sshelve.py`) |
-| Design | `Connection` → `SqliteShelve[V]`, a typed `MutableMapping` | `SqliteMap` (dbm interface) wrapped by a `shelve.Shelf` subclass |
-| Tables per file | Many: one shelve per table | One fixed `kv_table` |
-| Values | pickle + gzip, stored as BLOB (bz2 also readable) | Strings in `dbm`, pickled by `sshelve`, stored as TEXT |
+| Size | ~1,350 lines, one file | ~610 lines (`dbm.py` + `sshelve.py`) |
+| Design | `Connection` → `SqliteShelve[V]`, a typed `MutableMapping`; also `JsonShelve` for documents and `Table` for rows | `SqliteMap` (dbm interface) wrapped by a `shelve.Shelf` subclass |
+| Tables per file | Many: one per shelve, document shelve or table | One fixed `kv_table` |
+| Values | Shelves: pickle + gzip, stored as BLOB (bz2 also readable). Documents: JSON text. Tables: plain columns | Strings in `dbm`, pickled by `sshelve`, stored as TEXT |
 | Commits | Batched: on `flush()`, `close()` or leaving a `with` block; `acquire()` saves at once | After every write |
 | Open modes | Read-write or read-only, for the whole file (a `?mode=ro` URI) or one shelf or table | dbm flags `r` / `w` / `c` / `n`, plus file permissions |
 | Dict API | Full `MutableMapping`: `[]`, `del`, `in`, `len`, iteration, `get`, `pop`, `popitem`, `setdefault`, `update`, `clear`, `keys` / `values` / `items` | The same, plus `has_key` |
-| Extras | `acquire()`: atomic insert-if-absent, usable as a simple lock | `get_many()` / `select()`: batched key lookups |
+| Extras | `acquire()`: atomic insert-if-absent, usable as a simple claim; `find()`, table queries and `join()` | `get_many()` / `select()`: batched key lookups |
 | Threads | One connection per thread: a connection can be passed between threads (`check_same_thread=False`), but has no locking for use by several at once | Documented as not thread-safe |
 | Tests / docs | pytest suite, CI on Linux and Windows; README and docs | 49 tests, Sphinx docs |
 
 ## Fixed problems
 
-Both problems below were confirmed, then fixed: the first by WAL mode, a configurable `timeout`, rolling back a failed first write, and `acquire()` committing at once; the second by `py_modules` and `python_requires=">=3.6"`.
+Both problems below were confirmed, then fixed in 0.2.0. They're described here as they were.
 
 ### 1. Two writers can lock each other out
+
+**Fixed by** WAL mode, a configurable `timeout`, rolling back a failed first write, and `acquire()` committing at once. [WAL.md](doc/WAL.md) has the details.
 
 With two connections open on one file:
 
@@ -72,32 +75,30 @@ With two connections open on one file:
 
 The causes:
 
-- Every write stays uncommitted until `flush()` is called.
-- The file uses SQLite's default rollback journal. WAL (write-ahead log) mode would let readers and writers overlap.
-- There is no rollback when a write fails.
-- The 5-second wait for a locked file can't be changed.
+- Every write stayed uncommitted until `flush()` was called. It still does, except in `acquire()`.
+- The file used SQLite's default rollback journal. WAL (write-ahead log) mode lets readers and writers overlap.
+- There was no rollback when a write failed.
+- The 5-second wait for a locked file couldn't be changed.
 
-This also limits `acquire()`. It only works as a lock between processes if `flush()` is called straight after it, and the other process blocks rather than getting a clean "no".
+This also limited `acquire()`. It only worked between processes if `flush()` was called straight after it, and the other process blocked rather than getting a clean "no".
 
 diskcache handles this with WAL mode, very short transactions and retries.
 
-### 2. The published package installs no code
+### 2. The published package installed no code
 
-`setup.py` uses `find_packages()`, which finds nothing: `sqlite_shelve.py` sits at the repo root and isn't listed as a module. A package built by the publish workflow therefore installs no code. Also, `python_requires=">=3.0"` is wrong: the code uses f-strings and needs Python 3.6 or later.
+**Fixed by** listing the code in `setup.py`. It's now a package, `sqlite_shelve`, that needs Python 3.9 or later, and CI builds it on every change.
+
+`setup.py` used `find_packages()`, which found nothing: `sqlite_shelve.py` sat at the repo root and wasn't listed as a module. A package built by the publish workflow therefore installed no code. Also, `python_requires=">=3.0"` was wrong: the code used f-strings, which need Python 3.6.
 
 ## Other gaps, most important first
 
-1. **Pickle-only storage.** Opening a database file someone else made runs whatever code they hid in it. A JSON option, like sqlitedict and diskcache offer, would allow safe use and readable data.
+1. **Shelves only use pickle.** Reading a shelf from a file someone else made can run code they hid in it. Documents and tables don't use pickle, so they're safe to read, but a shelf can't be given another serializer, as sqlitedict and diskcache allow.
 2. **Missing open modes.** There's no `n` (start fresh) or `c` (create only if missing). Read-only mode depends on `sqlite_schema`, which needs SQLite 3.33 or later.
 3. **Document queries are equality-only.** `documents().find()` matches JSON fields by equality only. For comparisons, ranges and `OR` on flat columns, use `conn.table()` ([table.md](doc/table.md)).
 4. **Cache features.** Expiry, size limits and eviction are only worth adding for use as a cache; otherwise diskcache already covers that.
 
 ## Roadmap
 
-The minimum to make sqlite-store dependable:
+Everything first planned here is done: packaging, WAL mode with a configurable wait, a test suite, and JSON storage you can query ([json.md](doc/json.md)). Tables ([table.md](doc/table.md)) and joins came after that.
 
-1. ~~Fix the packaging.~~ Done.
-2. ~~Turn on WAL mode, with a configurable wait and a rollback on failed writes.~~ Done.
-3. ~~Add a test suite.~~ Done.
-
-After that, a JSON serializer option would set it apart from the alternatives. Document shelves with JSON queries are now in place ([json.md](doc/json.md)).
+Nothing is scheduled next. The gaps above are the candidates, and ideas are tracked in the [issues](https://github.com/kfkelvinng/sqlite-store/issues).

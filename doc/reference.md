@@ -12,7 +12,7 @@ The operations of each store are in [json.md](json.md) and [table.md](table.md).
 
 - **Python 3.9 or later,** and only its standard library.
 - **SQLite 3.24 or later** for `acquire()`, and **3.33 or later** to open stores read-only. Check with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
-- **SQLite's JSON functions** are optional. Without them, `documents().find()` filters in Python and `create_index()` isn't available ([json.md](json.md)).
+- **SQLite's JSON functions** are optional. Without them, `documents().find()` filters in Python, and documents have no `create_index()` or joins on a field ([json.md](json.md)).
 - **Type hints** are visible to type checkers from 0.2.3. mypy skips earlier releases with an `import-untyped` error.
 
 To get the latest code from GitHub, `pip install git+https://github.com/kfkelvinng/sqlite-store`, or drop the `sqlite_shelve` folder into your project.
@@ -55,8 +55,8 @@ Each method takes a name and an optional `mode`, and creates the table if it isn
 | Writing to a shelf or table opened with `mode="r"` | `sqlite3.OperationalError`, naming the shelf or table |
 | Opening a table that doesn't exist with `mode="r"`, as in `conn.shelve("name", mode="r")` | `TableNotFoundError`, naming the missing table. It's a kind of `AssertionError`, which versions before 0.4.1 raised. |
 | Opening a file that isn't a SQLite database | `sqlite3.DatabaseError`: file is not a database |
-| Storing a value that isn't JSON in a document shelve, or isn't a plain value in a table | `TypeError` |
-| Needing SQLite's JSON functions when it has none (`sql_json=True` or `create_index()`) | `JsonUnavailableError` |
+| Storing a value that isn't JSON in a document shelve, or isn't a plain value in a table | `TypeError`; for `NaN` and `Infinity` in a document, `ValueError` |
+| Needing SQLite's JSON functions when it has none (`sql_json=True`, or a document shelve's `create_index()` or `field()`) | `JsonUnavailableError` |
 
 ## Limitations
 
