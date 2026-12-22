@@ -191,6 +191,7 @@ with Connection() as conn:  # in memory, so each run starts empty
     print(len(t[t.label.isnull()]))                # 2
     print([row["x"] for row in t[t.x.between(2, 8)]])  # [5, 7]
     print(t.max("x"), t[t.x > 3].mean("x"))         # 7 6.0, each one SQL query
+    print([row["x"] for row in t.order_by(t.x, desc=True).limit(2)])  # [7, 5], the two largest
 
     t[t.x > 4].checked = True       # update the matching rows, adding a "checked" column
     t[t.x > 6] = {"checked": False, "label": "b"}  # or several columns at once
