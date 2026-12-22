@@ -6,7 +6,7 @@
 - [Errors to expect](#errors-to-expect)
 - [Limitations](#limitations)
 
-The operations of each store are in [json.md](json.md) and [table.md](table.md). A shelf has the same methods as a dict, plus [`acquire()`](acquire.md) and [`build_dictionary()`](compression.md).
+The operations of each store are in [json.md](json.md) and [table.md](table.md). A shelf has the same methods as a dict, plus [`acquire()`](acquire.md), and [`build_dictionary()` and `recompress()`](compression.md).
 
 ## Requirements
 

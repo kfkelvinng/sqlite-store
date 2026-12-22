@@ -3,6 +3,7 @@
 Every shelf value is pickled, then compressed with gzip. `conn.shelve(name, compresslevel=6)` sets how hard gzip works ([reference](reference.md#opening-shelves-and-tables)). For many small, similar values, a shared dictionary saves far more. Documents and tables aren't compressed, so that SQLite can query them.
 
 - [Share a dictionary](#share-a-dictionary)
+- [Rewrite the values already stored](#rewrite-the-values-already-stored)
 - [Is it worth it?](#is-it-worth-it)
 - [Things to watch](#things-to-watch)
 - [How it works](#how-it-works)
@@ -35,6 +36,31 @@ with Connection("people.db") as conn:
 | You open the shelf again | It finds the dictionary by itself. |
 | The shelf was opened with `compresslevel=0` | It raises `ValueError`. Such a shelf also stores values without using the dictionary. |
 | The shelf was opened with `mode="r"` | It raises `sqlite3.OperationalError`. Reading works. |
+
+## Rewrite the values already stored
+
+A new dictionary only affects values stored from then on. `recompress()` rewrites the older ones:
+
+```python
+import sqlite3
+from sqlite_shelve import Connection
+
+with Connection("people.db") as conn:
+    people = conn.shelve("people")
+    saved = people.recompress()  # how many bytes smaller the values are now
+    print(saved > 0)             # True
+
+# The file keeps its size, and reuses the space, until SQLite's VACUUM. Close other connections first.
+db = sqlite3.connect("people.db")
+db.execute("VACUUM")
+db.close()
+```
+
+- **It only makes values smaller.** One that wouldn't shrink is left as it is.
+- **Without a dictionary,** it uses gzip at the shelf's `compresslevel`, for example after storing values with a lower level.
+- **Other processes can keep working.** It takes the write lock for about 0.05 seconds at a time, or longer for a very large value, and saves as it goes. Earlier unflushed writes on the connection are saved too.
+- **You can interrupt it** and call it again. Values already using the newest dictionary are skipped.
+- **It doesn't unpickle anything.** It took under 2 seconds for each shelf in the next section.
 
 ## Is it worth it?
 
