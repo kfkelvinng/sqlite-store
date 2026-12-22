@@ -61,6 +61,7 @@ with Connection("store.db") as conn:
 | `docs.find(field=value, ...)` | Yield `(name, doc)` for documents where every field equals its value. Values must be `str`, `int`, `float`, `bool` or `None`. |
 | `docs.find({"address.city": "HK"})` | Same, with dotted names for nested fields. Can be combined with keyword fields. |
 | `docs.find()` | No conditions: yield every document. |
+| `docs.key`, `docs.field("a.b")` | The key, or a field, for joining a table to these documents: `t.join(docs, t.email == docs.field("email"))`. See [table.md](table.md#joins-to-shelves-and-documents). |
 | `docs.create_index(field)` | Index a field, dotted names included, so `find()` on it skips the full scan. Returns the index name (`<table>__<field>`); calling it again is harmless. Needs SQL JSON: otherwise raises `JsonUnavailableError`. |
 
 ### Saving and locking
