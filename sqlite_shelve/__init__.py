@@ -772,7 +772,7 @@ class _Field(_Key):
     """A field of a JSON document, in a join."""
     _sql = "json_extract({}.DATA, '{}')"  # as in create_index, so SQLite can use that index
 
-    def __init__(self, store: JsonShelve, path: str):
+    def __init__(self, store: SqliteShelve, path: str):
         self.store, self.path = store, path
 
     def _compile(self, columns, inline=False):
