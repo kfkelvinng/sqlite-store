@@ -109,6 +109,49 @@ Values must be `int`, `float`, `str`, `bytes`, `bool` or `None`; anything else r
 | `t.create_index("x")` | Index a column so conditions on it needn't read every row (check with `explain()`); returns the index name (`<table>__x`). Calling it again is harmless. |
 | `t.create_index("x", "y")` | One index over several columns. |
 
+### Joins
+
+```python
+from sqlite_shelve import Connection
+
+with Connection() as conn:
+    users, orders = conn.table("users"), conn.table("orders")
+    users.append(uid="u1", city="HK")
+    users.append(uid="u2", city="LDN")
+    orders.append(user="u1", total=30)
+    orders.append(user="u2", total=80)
+    orders.append(user="u9", total=5)
+
+    sales = orders.join(users, orders.user == users.uid)
+    for order, user in sales[users.city == "HK"]:
+        print(order["total"], user["city"])  # 30 HK
+    print(list(sales.select(orders.total, users.city)))  # [(30, 'HK'), (80, 'LDN')]
+
+    # how="left" keeps rows with no match, paired with None
+    everything = orders.join(users, orders.user == users.uid, how="left")
+    print([order["user"] for order, user in everything if user is None])  # ['u9']
+
+    users.create_index("uid")    # index both sides of the match,
+    orders.create_index("user")  # so filtered joins stay fast
+```
+
+| Operation | What it does |
+|---|---|
+| `a.join(b, a.x == b.y)` | The pairs of rows where the condition is true, as `(row of a, row of b)`. Any condition works, but only `==` can use an index well. |
+| `a.join(b, on, how="left")` | Also keeps rows of `a` with no match, as `(row, None)`. |
+| `j.join(c, on)` | Match one more table, which adds an item to each tuple. Join every table before filtering. |
+| `j[condition]` | Only the matches where the condition is true. It can use columns from every table. After a left join, a condition on `b`'s columns also drops rows with no match, unless it is `b.id == None`. |
+| `for x, y in j`, `len(j)` | The matches in `id` order of the first table, then the second; how many there are. |
+| `j.select(a.x, b.y)` | Only those columns or expressions, as plain tuples. Faster than building whole rows. |
+| `j.sql`, `j.explain()` | As for a selection, below. |
+
+- **Index both sides of the match,** and filtered joins read only what they need: 100,000 orders joined to 10,000 users and filtered to 552 pairs took about 4 ms, against about 300 ms for a Python loop and 100 ms with only one side indexed. `j.explain()` shows what SQLite does; `AUTOMATIC` in a plan means it built a temporary index because one is missing.
+- **To read everything, use a loop.** With no filter, building a dict of one side and looping over the other was about twice as fast.
+- **Rows arrive once all matches are found,** because they are sorted at the end.
+- **Use the same objects throughout.** `a.x` belongs to the object `a`, so a column from another `conn.table("a")` raises `ValueError`. That is how to join a table to itself: `staff, bosses = conn.table("emp"), conn.table("emp")`, then `staff.join(bosses, staff.boss == bosses.id)`.
+- **Types must match.** The number `5` doesn't equal the text `"5"`, except when one side is `id`.
+- **Joins only read.** Setting a column on one raises `AttributeError`. Both tables must come from the same `Connection`.
+
 ### Seeing the SQL
 
 | Operation | What it does |
@@ -169,5 +212,5 @@ In a plan, `SEARCH ... USING INDEX` reads only the matching rows, and `SCAN` rea
 - **Assign to a selection, not to a table or a row.** `t.checked = True` raises `AttributeError`, because it doesn't say which rows to change. `t[5]` is a plain dict, so use `t[5] = {"checked": True}` for one row.
 - **Use `sel.max("x")`, not `max(...)`.** Python's own `max()` and `min()` read every matching row into Python to compare them, and `max(sel)` raises `TypeError`, because rows are dicts.
 - **`order_by(...).limit(10)` is fastest with an index** on the first column: SQLite then reads 10 rows instead of sorting them all.
-- **`max`, `min`, `sum`, `mean`, `order_by` and `limit` are table methods,** so a column with one of those names needs `t["max"]`, as with `t["append"]`.
+- **`max`, `min`, `sum`, `mean`, `order_by`, `limit` and `join` are table methods,** so a column with one of those names needs `t["max"]`, as with `t["append"]`.
 - **Mixed types.** Columns have no type, and SQLite ranks numbers below all text, so `'7'` (text) counts as greater than `3`. Keep each column to one type.

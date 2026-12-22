@@ -61,7 +61,7 @@ One file can hold many of each, under different names.
 |---|---|
 | A cache with expiry or size limits, or one used by many threads | [diskcache](https://github.com/grantjenks/python-diskcache) |
 | A plain persistent dict that writes large values as fast as possible | [sqlitedict](https://github.com/piskvorky/sqlitedict) |
-| Joins, foreign keys, migrations or full SQL | `sqlite3`, [sqlite-utils](https://github.com/simonw/sqlite-utils) or an ORM |
+| Foreign keys, migrations, grouping or full SQL | `sqlite3`, [sqlite-utils](https://github.com/simonw/sqlite-utils) or an ORM |
 | Several machines writing at once | a database server, such as PostgreSQL |
 
 **Know before you start:**
@@ -219,6 +219,36 @@ with Connection() as conn:
     t.extend([Point(5, 2), Point(1, 9), Point(7, label="a")])
     print(t[3])  # {'id': 3, 'x': 7, 'y': None, 'label': 'a'}
 ```
+
+### Join tables
+
+`join()` matches the rows of two tables. Each result is a pair of rows:
+
+```python
+from sqlite_shelve import Connection
+
+with Connection() as conn:
+    users, orders = conn.table("users"), conn.table("orders")
+    users.append(uid="u1", city="HK")
+    users.append(uid="u2", city="LDN")
+    orders.append(user="u1", total=30)
+    orders.append(user="u2", total=80)
+    orders.append(user="u9", total=5)
+
+    sales = orders.join(users, orders.user == users.uid)
+    for order, user in sales[users.city == "HK"]:
+        print(order["total"], user["city"])  # 30 HK
+    print(list(sales.select(orders.total, users.city)))  # [(30, 'HK'), (80, 'LDN')]
+
+    # how="left" keeps rows with no match, paired with None
+    everything = orders.join(users, orders.user == users.uid, how="left")
+    print([order["user"] for order, user in everything if user is None])  # ['u9']
+
+    users.create_index("uid")    # index both sides of the match,
+    orders.create_index("user")  # so filtered joins stay fast
+```
+
+A filtered join on indexed columns is much faster than a Python loop. To read everything, a loop over a dict is faster. More in [table.md](doc/table.md#joins).
 
 ### See the SQL behind a query
 

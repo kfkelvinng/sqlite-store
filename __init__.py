@@ -1,4 +1,4 @@
 try:
-    from .sqlite_shelve import __version__, Connection, SqliteShelve, JsonShelve, JsonUnavailableError, TableNotFoundError, Table, Selection, Statement, Trace
+    from .sqlite_shelve import __version__, Connection, SqliteShelve, JsonShelve, JsonUnavailableError, TableNotFoundError, Table, Selection, Join, Statement, Trace
 except ImportError:  # imported as a plain module, e.g. by pytest
-    from sqlite_shelve import __version__, Connection, SqliteShelve, JsonShelve, JsonUnavailableError, TableNotFoundError, Table, Selection, Statement, Trace
+    from sqlite_shelve import __version__, Connection, SqliteShelve, JsonShelve, JsonUnavailableError, TableNotFoundError, Table, Selection, Join, Statement, Trace
