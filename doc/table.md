@@ -145,7 +145,7 @@ with Connection() as conn:
 | `j.select(a.x, b.y)` | Only those columns or expressions, as plain tuples. Faster than building whole rows. |
 | `j.sql`, `j.explain()` | As for a selection, below. |
 
-- **Index both sides of the match,** and filtered joins read only what they need: 100,000 orders joined to 10,000 users and filtered to 552 pairs took about 4 ms, against about 250 ms for a Python loop. Indexing only one side can be slower than indexing neither. `j.explain()` shows what SQLite does; `AUTOMATIC` in a plan means it built a temporary index because one is missing.
+- **Index both sides of the match,** and filtered joins read only what they need: 100,000 orders joined to 10,000 users and filtered to 552 pairs took about 4 ms, against about 300 ms for a Python loop and 100 ms with only one side indexed. `j.explain()` shows what SQLite does; `AUTOMATIC` in a plan means it built a temporary index because one is missing.
 - **To read everything, use a loop.** With no filter, building a dict of one side and looping over the other was about twice as fast.
 - **Rows arrive once all matches are found,** because they are sorted at the end.
 - **Use the same objects throughout.** `a.x` belongs to the object `a`, so a column from another `conn.table("a")` raises `ValueError`. That is how to join a table to itself: `staff, bosses = conn.table("emp"), conn.table("emp")`, then `staff.join(bosses, staff.boss == bosses.id)`.

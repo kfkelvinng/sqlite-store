@@ -644,7 +644,7 @@ class Expr:
         """
         raise NotImplementedError
 
-    def _leaves(self) -> Iterator["Expr"]:
+    def _leaves(self) -> Iterator[Any]:
         """The columns in this expression."""
         return iter(())
 
