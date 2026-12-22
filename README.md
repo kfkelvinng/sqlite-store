@@ -117,6 +117,22 @@ with Connection("store.db") as conn:  # open: one SQLite file, no suffixes added
 
 That's gzip level 6, the default. `conn.shelve("cache", compresslevel=9)` makes files a little smaller but writes slower, and `compresslevel=0` skips compression, for data like JPEGs. Any shelf can read values stored at any level.
 
+**Many small, similar values?** gzip compresses each one on its own, so it can't remove what they have in common. A shared dictionary can. Build one once the shelf has some values:
+
+```python
+from sqlite_shelve import Connection
+
+with Connection("store.db") as conn:
+    members = conn.shelve("members")
+    for i in range(1000):
+        members[f"user-{i}"] = {"name": f"User {i}", "email": f"user{i}@example.com", "active": i % 3 == 0}
+
+    saving = members.build_dictionary()  # new values use it from now on
+    print(saving > 0.5)                  # True: they take less than half the space
+```
+
+In tests, new values took about 75% less space for small records and 57% less for short HTML pages, but only about 15 to 20% less for pages of 26 KB. Versions up to 0.6.0 can't read values stored this way. More in [compression.md](doc/compression.md).
+
 **Type hints.** Annotate a shelve with its value type, and type checkers such as mypy check what you store and read:
 
 ```python
@@ -317,7 +333,7 @@ How sqlite-store compares with Yelp's sqlite3dbm, Python's `dbm.sqlite3`, sqlite
 | Full dict API | ✅ | ✅ | ✅ (via `shelve`) | ✅ | ✅ |
 | Typed values (`SqliteShelve[MyType]`) | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Several tables in one file | ✅ | ❌ | ❌ | ✅ | ❌ |
-| Built-in compression | ✅ gzip | ❌ | ❌ | Do-it-yourself | ✅ (JSON + zlib option) |
+| Built-in compression | ✅ gzip, with [shared dictionaries](doc/compression.md) | ❌ | ❌ | Do-it-yourself | ✅ (JSON + zlib option) |
 | Choose per-write or batched commits | Batched only | Per-write only | Per-write only | ✅ either | Per-write, plus `transact()` |
 | Safe with several threads | ❌ (one connection per thread) | ❌ | ❌ | ✅ (one background writer thread) | ✅ |
 | Safe with several processes | ✅ Basic (WAL mode, configurable wait) | ❌ | Basic | Basic | ✅ (designed for it) |
