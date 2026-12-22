@@ -6,11 +6,13 @@
 
 **Keep Python objects, JSON documents and queryable rows in one SQLite file.** For scripts, notebooks and data pipelines that need to save their work without setting up a database. Standard library only.
 
-![conn.shelve() stores any Python object, compressed, conn.documents() stores JSON you search by field, and conn.table() stores rows you filter by any condition, all in one SQLite file, store.db, that is crash-safe, works across processes and needs no setup](doc/overview.svg)
+![conn.shelve() stores any Python object, compressed, conn.documents() stores JSON you search by field, and conn.table() stores rows you filter by any condition, all in one SQLite file, store.db, that is crash-safe, works across processes and needs no other packages](doc/overview.svg)
 
 ```
 pip install sqlite-store
 ```
+
+Or skip pip: copy the [`sqlite_shelve`](sqlite_shelve) folder into your project. It needs only Python 3.9 or later.
 
 The package is `sqlite-store`; the module you import is `sqlite_shelve`:
 

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="452" viewBox="0 0 900 452" role="img" aria-labelledby="title desc">
   <title id="title">sqlite-store keeps objects, JSON documents and rows in one file</title>
-  <desc id="desc">Three panels lead to one file, store.db. conn.shelve() stores any Python object, compressed: cache["cat"] gives back a picture. conn.documents() stores JSON: find(city="HK") matches the document whose city is HK. conn.table() stores rows: t[t.x &gt; t.y] matches the rows where x is greater than y. The file is crash-safe once flushed, can be read by one process while another writes, and needs no setup.</desc>
+  <desc id="desc">Three panels lead to one file, store.db. conn.shelve() stores any Python object, compressed: cache["cat"] gives back a picture. conn.documents() stores JSON: find(city="HK") matches the document whose city is HK. conn.table() stores rows: t[t.x &gt; t.y] matches the rows where x is greater than y. The file is crash-safe once flushed, can be read by one process while another writes, and needs no other packages.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
@@ -156,6 +156,6 @@
   <text class="text sans" x="492" y="394" font-size="16" font-weight="600" text-anchor="start">Multi-process</text>
   <text class="muted sans" x="492" y="415" font-size="14" font-weight="400" text-anchor="start">Read while another writes</text>
   <g class="ink-s" transform="translate(674 382)" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 0 L4 17 H13 L11 30 L24 12 H15 Z"/></g>
-  <text class="text sans" x="712" y="394" font-size="16" font-weight="600" text-anchor="start">No setup</text>
-  <text class="muted sans" x="712" y="415" font-size="14" font-weight="400" text-anchor="start">No server, stdlib only</text>
+  <text class="text sans" x="712" y="394" font-size="16" font-weight="600" text-anchor="start">No dependencies</text>
+  <text class="muted sans" x="712" y="415" font-size="14" font-weight="400" text-anchor="start">pip install, or copy it in</text>
 </svg>
