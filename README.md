@@ -146,7 +146,8 @@ with Connection("store.db") as a, Connection("store.db") as b:
     print(claims_b.acquire("job-1", "worker B"))  # False: already claimed, so B skips it
     print(claims_b["job-1"])                      # worker A: B sees A's claim at once
 
-    del claims_a["job-1"]  # release the claim, so the job can be claimed again
+    del claims_a["job-1"]  # release the claim...
+    a.flush()              # ...and save that, so the job can be claimed again
 ```
 
 More in [acquire.md](doc/acquire.md): four worker processes sharing a job list, and what happens when a worker crashes.
@@ -323,7 +324,7 @@ How sqlite-store compares with Yelp's sqlite3dbm, Python's `dbm.sqlite3`, sqlite
 | Atomic insert-if-absent | ✅ `acquire()` | ❌ | ❌ | ❌ | ✅ `add()` |
 | Query by value | ✅ `table()`: comparisons, `&` `\|` `~`, arithmetic, ranges ([table.md](doc/table.md)); `documents().find()`: equality on JSON fields ([json.md](doc/json.md)) | ❌ | ❌ | ❌ | Tags only |
 
-[Read more in COMPARISON.md](COMPARISON.md): the full 18-row feature table, including what the others have and sqlite-store doesn't, what each library is, a detailed side-by-side with Yelp's sqlite3dbm, fixed problems, known gaps and the roadmap.
+[Read more in COMPARISON.md](COMPARISON.md): the full feature table, including what the others have and sqlite-store doesn't, what each library is, a detailed side-by-side with Yelp's sqlite3dbm, fixed problems, known gaps and the roadmap.
 
 ## License
 

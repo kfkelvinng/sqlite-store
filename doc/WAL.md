@@ -88,5 +88,5 @@ Retrying after a short sleep is safe because by then this connection has given u
 
 **Decision:** sqlite-store doesn't change `synchronous` or checkpointing.
 
-- `synchronous` stays at SQLite's default, `FULL` in the Python builds tested. In WAL mode, `NORMAL` would make commits faster, but a power cut could then lose the last few commits. The README promises that every `flush()` is on disk, so a rerun skips finished work, and that promise needs `FULL`.
+- `synchronous` stays at SQLite's default, `FULL` in the Python builds tested. In WAL mode, `NORMAL` would make commits faster, but a power cut could then lose the last few commits. sqlite-store promises that what you `flush()` is saved, so that a script can crash and pick up where it left off. That needs `FULL`.
 - Checkpoints run automatically: SQLite copies the log back into the database once it passes 1,000 pages (about 4 MB), and when the last connection closes. A process that keeps a read open for a long time can stop the log from being reset, so long-lived readers should end their reads, by finishing an iteration, between units of work.

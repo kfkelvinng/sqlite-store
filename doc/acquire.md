@@ -13,7 +13,8 @@ with Connection("store.db") as a, Connection("store.db") as b:
     print(claims_b.acquire("job-1", "worker B"))  # False: already claimed, so B skips it
     print(claims_b["job-1"])                      # worker A: B sees A's claim at once
 
-    del claims_a["job-1"]  # release the claim, so the job can be claimed again
+    del claims_a["job-1"]  # release the claim...
+    a.flush()              # ...and save that, so the job can be claimed again
 ```
 
 ## Workers in separate processes
@@ -54,7 +55,7 @@ Run it again and it prints the same, without redoing anything: every job is alre
 
 ## Things to watch
 
-- **A claim is permanent until you delete it.** There's no expiry. If a worker crashes after claiming a job but before saving its result, that job stays claimed and no other worker picks it up. To find such jobs, compare the claims with the results (`set(claims) - set(results)`), then `del claims[job]` for each one to let it be claimed again.
+- **A claim is permanent until you delete it.** There's no expiry. If a worker crashes after claiming a job but before saving its result, that job stays claimed and no other worker picks it up. To free such jobs, first make sure no worker is running, because a job in progress looks the same. Then `del claims[job]` for each job in `set(claims) - set(results)`, and call `conn.flush()`. Until that's saved, other connections still see the claim, and their `acquire()` can fail with `database is locked`.
 - **`acquire()` saves everything pending on that connection,** not only the claim, since it commits at once. That's what makes the claim visible to other processes straight away.
 - **It's a claim, not a lock.** There's no release-on-exit or waiting for a lock to become free. For those, see [diskcache](https://github.com/grantjenks/python-diskcache)'s `Lock`.
 - **It needs SQLite 3.24 or later** for `INSERT ... ON CONFLICT DO NOTHING`. Check with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
