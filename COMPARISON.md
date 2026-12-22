@@ -23,7 +23,7 @@ sqlite-store is the only library here that combines **typed shelves, built-in co
 | Full dict API | ✅ | ✅ | ✅ (via `shelve`) | ✅ | ✅ |
 | Typed values (`SqliteShelve[MyType]`) | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Several tables in one file | ✅ | ❌ | ❌ | ✅ | ❌ |
-| Built-in compression | ✅ gzip | ❌ | ❌ | Do-it-yourself | ✅ (JSON + zlib option) |
+| Built-in compression | ✅ gzip, with [shared dictionaries](doc/compression.md) | ❌ | ❌ | Do-it-yourself | ✅ (JSON + zlib option) |
 | Pluggable serializer (JSON etc., not just pickle) | Partial (`documents()` stores JSON; shelves always use pickle) | ❌ | ❌ | ✅ | ✅ |
 | Open modes `r` / `w` / `c` / `n` | Partial (`rw` or read-only) | ✅ | ✅ | ✅ | n/a |
 | Choose per-write or batched commits | Batched only | Per-write only | Per-write only | ✅ either | Per-write, plus `transact()` |
