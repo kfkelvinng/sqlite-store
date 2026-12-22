@@ -1,124 +1,254 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" viewBox="0 0 900 420" role="img" aria-labelledby="title desc">
-  <title id="title">How sqlite-store works</title>
-  <desc id="desc">Three ways to store data from Python code, all in one SQLite file. conn.shelve() stores any pickle-able object, pickled and gzip-compressed. conn.documents() stores JSON documents you can query by field. conn.table() stores rows of columns queried with NumPy-style expressions compiled to SQL.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="460" viewBox="0 0 900 460" role="img" aria-labelledby="title desc">
+  <title id="title">sqlite-store keeps objects, JSON documents and rows in one file</title>
+  <desc id="desc">Pictures, web pages and arrays go into a shelf, JSON documents into documents, and rows of different lengths into a table. All three are layers of one file, store.db. Coming out: a key gives back one object, find() picks out the document that matches, and a condition such as t.x &gt; t.y picks out the matching points.</desc>
   <style>
-    .bg { fill: #ffffff; }
-    .card { fill: #f6f8fa; stroke: #d0d7de; }
-    .file { fill: none; stroke: #8c959f; }
-    .grid { stroke: #d0d7de; }
-    .text { fill: #1f2328; }
-    .muted { fill: #59636e; }
-    .blue { fill: #0969da; } .blue-s { stroke: #0969da; }
-    .green { fill: #1a7f37; } .green-s { stroke: #1a7f37; }
-    .purple { fill: #8250df; } .purple-s { stroke: #8250df; }
-    .pill { fill: #ddf4ff; stroke: #54aeff; }
-    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .bg { fill: #ffffff; }
+    .tile { fill: #f6f8fa; stroke: #d0d7de; }
+    .tile-hit { fill: #dafbe1; stroke: #1a7f37; stroke-width: 2; }
+    .line { fill: #c4ccd5; }
+    .text { fill: #1f2328; }
+    .lid { fill: #f6f8fa; stroke: #d0d7de; }
+    .blue { fill: #0969da; } .blue-s { stroke: #0969da; } .blue-soft { fill: #b6dcff; } .blue-band { fill: #ddf4ff; stroke: #0969da; }
+    .green { fill: #1a7f37; } .green-s { stroke: #1a7f37; } .green-soft { fill: #aceebb; } .green-band { fill: #dafbe1; stroke: #1a7f37; }
+    .purple { fill: #8250df; } .purple-s { stroke: #8250df; } .purple-soft { fill: #dcc5ff; } .purple-band { fill: #fbefff; stroke: #8250df; }
     @media (prefers-color-scheme: dark) {
       .bg { fill: #0d1117; }
-      .card { fill: #161b22; stroke: #30363d; }
-      .file { fill: none; stroke: #6e7681; }
-      .grid { stroke: #30363d; }
+      .tile { fill: #161b22; stroke: #3d444d; }
+      .tile-hit { fill: #12261e; stroke: #3fb950; stroke-width: 2; }
+      .line { fill: #4a525c; }
       .text { fill: #e6edf3; }
-      .muted { fill: #9198a1; }
-      .blue { fill: #4493f8; } .blue-s { stroke: #4493f8; }
-      .green { fill: #3fb950; } .green-s { stroke: #3fb950; }
-      .purple { fill: #a371f7; } .purple-s { stroke: #a371f7; }
-      .pill { fill: #121d2f; stroke: #1f6feb; }
+      .lid { fill: #161b22; stroke: #3d444d; }
+      .blue { fill: #4493f8; } .blue-s { stroke: #4493f8; } .blue-soft { fill: #1c4a80; } .blue-band { fill: #121d2f; stroke: #4493f8; }
+      .green { fill: #3fb950; } .green-s { stroke: #3fb950; } .green-soft { fill: #1b5e2b; } .green-band { fill: #12261e; stroke: #3fb950; }
+      .purple { fill: #a371f7; } .purple-s { stroke: #a371f7; } .purple-soft { fill: #4b3285; } .purple-band { fill: #211a35; stroke: #a371f7; }
     }
   </style>
-  <rect class="bg" x="0" y="0" width="900" height="420" rx="12"/>
+  <rect class="bg" width="900" height="460" rx="12"/>
 
-  <!-- column headings -->
-  <text class="text sans" x="30" y="36" font-size="16" font-weight="600">Your Python code</text>
-  <text class="text sans" x="530" y="36" font-size="16" font-weight="600">One SQLite file</text>
+  <!-- left: what goes in -->
+  <g transform="translate(36 78)">
+  <rect class="tile" x="0" y="0" width="72" height="72" rx="8"/>
+  <circle class="blue" cx="50" cy="22" r="8"/>
+  <path class="blue" d="M8 60 L28 30 L44 52 L52 42 L64 60 z"/>
+  </g>
+  <g transform="translate(122 78)">
+  <rect class="tile" x="0" y="0" width="72" height="72" rx="8"/>
+  <path class="blue-soft" d="M0 8 a8 8 0 0 1 8 -8 h56 a8 8 0 0 1 8 8 v10 h-72 z"/>
+  <circle class="blue" cx="11" cy="9" r="2.8"/>
+  <circle class="blue" cx="20" cy="9" r="2.8"/>
+  <circle class="blue" cx="29" cy="9" r="2.8"/>
+  <rect class="blue" x="10" y="28" width="34" height="7" rx="3"/>
+  <rect class="line" x="10" y="43" width="52" height="4" rx="2"/>
+  <rect class="line" x="10" y="51" width="46" height="4" rx="2"/>
+  <rect class="line" x="10" y="59" width="50" height="4" rx="2"/>
+  </g>
+  <g transform="translate(208 78)">
+  <rect class="tile" x="0" y="0" width="72" height="72" rx="8"/>
+  <rect class="blue" x="11" y="11" width="11" height="11" rx="2"/>
+  <rect class="blue-soft" x="24" y="11" width="11" height="11" rx="2"/>
+  <rect class="blue-soft" x="37" y="11" width="11" height="11" rx="2"/>
+  <rect class="blue" x="50" y="11" width="11" height="11" rx="2"/>
+  <rect class="blue" x="11" y="24" width="11" height="11" rx="2"/>
+  <rect class="blue" x="24" y="24" width="11" height="11" rx="2"/>
+  <rect class="blue-soft" x="37" y="24" width="11" height="11" rx="2"/>
+  <rect class="blue-soft" x="50" y="24" width="11" height="11" rx="2"/>
+  <rect class="blue-soft" x="11" y="37" width="11" height="11" rx="2"/>
+  <rect class="blue" x="24" y="37" width="11" height="11" rx="2"/>
+  <rect class="blue" x="37" y="37" width="11" height="11" rx="2"/>
+  <rect class="blue-soft" x="50" y="37" width="11" height="11" rx="2"/>
+  <rect class="blue-soft" x="11" y="50" width="11" height="11" rx="2"/>
+  <rect class="blue-soft" x="24" y="50" width="11" height="11" rx="2"/>
+  <rect class="blue" x="37" y="50" width="11" height="11" rx="2"/>
+  <rect class="blue" x="50" y="50" width="11" height="11" rx="2"/>
+  </g>
+  <g transform="translate(36 204)">
+  <rect class="tile" x="0" y="0" width="72" height="72" rx="8"/>
+  <text class="green mono" x="36" y="29" font-size="24" font-weight="700" text-anchor="middle">{ }</text>
+  <circle class="line" cx="16" cy="45" r="5"/>
+  <rect class="line" x="27" y="42" width="32" height="6" rx="3"/>
+  <circle class="line" cx="16" cy="59" r="5"/>
+  <rect class="line" x="27" y="56" width="22" height="6" rx="3"/>
+  </g>
+  <g transform="translate(122 204)">
+  <rect class="tile-hit" x="0" y="0" width="72" height="72" rx="8"/>
+  <text class="green mono" x="36" y="29" font-size="24" font-weight="700" text-anchor="middle">{ }</text>
+  <circle class="green" cx="16" cy="45" r="5"/>
+  <rect class="green" x="27" y="42" width="32" height="6" rx="3"/>
+  <circle class="line" cx="16" cy="59" r="5"/>
+  <rect class="line" x="27" y="56" width="22" height="6" rx="3"/>
+  </g>
+  <g transform="translate(208 204)">
+  <rect class="tile" x="0" y="0" width="72" height="72" rx="8"/>
+  <text class="green mono" x="36" y="29" font-size="24" font-weight="700" text-anchor="middle">{ }</text>
+  <circle class="line" cx="16" cy="45" r="5"/>
+  <rect class="line" x="27" y="42" width="32" height="6" rx="3"/>
+  <circle class="line" cx="16" cy="59" r="5"/>
+  <rect class="line" x="27" y="56" width="22" height="6" rx="3"/>
+  </g>
+  <g transform="translate(36 332)">
+  <rect class="purple-soft" x="0" y="0" width="56" height="18" rx="4"/>
+  <rect class="purple" x="61" y="0" width="70" height="18" rx="4"/>
+  <rect class="purple-soft" x="136" y="0" width="48" height="18" rx="4"/>
+  </g>
+  <g transform="translate(36 357)">
+  <rect class="purple-soft" x="0" y="0" width="56" height="18" rx="4"/>
+  <rect class="purple" x="61" y="0" width="34" height="18" rx="4"/>
+  </g>
+  <g transform="translate(36 382)">
+  <rect class="purple-soft" x="0" y="0" width="56" height="18" rx="4"/>
+  <rect class="purple" x="61" y="0" width="70" height="18" rx="4"/>
+  <rect class="purple-soft" x="136" y="0" width="48" height="18" rx="4"/>
+  <rect class="purple-soft" x="189" y="0" width="58" height="18" rx="4"/>
+  </g>
+  <line class="blue-s" x1="299" y1="114" x2="331" y2="114" stroke-width="3"/>
+  <path class="blue" d="M343 114 l-14 -8 v16 z"/>
+  <line class="blue-s" x1="557" y1="114" x2="589" y2="114" stroke-width="3"/>
+  <path class="blue" d="M601 114 l-14 -8 v16 z"/>
+  <line class="green-s" x1="299" y1="240" x2="331" y2="240" stroke-width="3"/>
+  <path class="green" d="M343 240 l-14 -8 v16 z"/>
+  <line class="green-s" x1="557" y1="240" x2="589" y2="240" stroke-width="3"/>
+  <path class="green" d="M601 240 l-14 -8 v16 z"/>
+  <line class="purple-s" x1="299" y1="366" x2="331" y2="366" stroke-width="3"/>
+  <path class="purple" d="M343 366 l-14 -8 v16 z"/>
+  <line class="purple-s" x1="557" y1="366" x2="589" y2="366" stroke-width="3"/>
+  <path class="purple" d="M601 366 l-14 -8 v16 z"/>
 
-  <!-- left: three ways in -->
-  <g>
-    <rect class="card" x="30" y="56" width="360" height="88" rx="8" stroke-width="1"/>
-    <rect class="blue" x="30" y="56" width="5" height="88" rx="2"/>
-    <text class="blue mono" x="50" y="82" font-size="14" font-weight="700">conn.shelve("cache")</text>
-    <text class="text mono" x="50" y="106" font-size="13">cache["img_001"] = mask  # a NumPy array</text>
-    <text class="muted sans" x="50" y="129" font-size="12.5">A dict for anything pickle can store</text>
+  <!-- middle: one file -->
+  <path class="purple-band" d="M352 296 V420 A98 22 0 0 0 548 420 V296 z" stroke-width="2"/>
+  <path class="green-band" d="M352 170 V296 A98 22 0 0 0 548 296 V170 z" stroke-width="2"/>
+  <path class="blue-band" d="M352 44 V170 A98 22 0 0 0 548 170 V44 z" stroke-width="2"/>
+  <ellipse class="lid" cx="450" cy="44" rx="98" ry="22" stroke-width="2"/>
+  <text class="text mono" x="450" y="50" font-size="17" font-weight="600" text-anchor="middle">store.db</text>
+  <text class="blue mono" x="450" y="118" font-size="21" font-weight="600" text-anchor="middle">shelve</text>
+  <text class="green mono" x="450" y="244" font-size="21" font-weight="600" text-anchor="middle">documents</text>
+  <text class="purple mono" x="450" y="370" font-size="21" font-weight="600" text-anchor="middle">table</text>
+  <g transform="translate(411 131) scale(0.31)">
+  <rect class="tile" x="0" y="0" width="72" height="72" rx="8"/>
+  <circle class="blue" cx="50" cy="22" r="8"/>
+  <path class="blue" d="M8 60 L28 30 L44 52 L52 42 L64 60 z"/>
   </g>
-  <g>
-    <rect class="card" x="30" y="156" width="360" height="88" rx="8" stroke-width="1"/>
-    <rect class="green" x="30" y="156" width="5" height="88" rx="2"/>
-    <text class="green mono" x="50" y="182" font-size="14" font-weight="700">conn.documents("people")</text>
-    <text class="text mono" x="50" y="206" font-size="13">docs.find(city="LDN")</text>
-    <text class="muted sans" x="50" y="229" font-size="12.5">JSON documents, looked up by field</text>
+  <g transform="translate(439 131) scale(0.31)">
+  <rect class="tile" x="0" y="0" width="72" height="72" rx="8"/>
+  <path class="blue-soft" d="M0 8 a8 8 0 0 1 8 -8 h56 a8 8 0 0 1 8 8 v10 h-72 z"/>
+  <circle class="blue" cx="11" cy="9" r="2.8"/>
+  <circle class="blue" cx="20" cy="9" r="2.8"/>
+  <circle class="blue" cx="29" cy="9" r="2.8"/>
+  <rect class="blue" x="10" y="28" width="34" height="7" rx="3"/>
+  <rect class="line" x="10" y="43" width="52" height="4" rx="2"/>
+  <rect class="line" x="10" y="51" width="46" height="4" rx="2"/>
+  <rect class="line" x="10" y="59" width="50" height="4" rx="2"/>
   </g>
-  <g>
-    <rect class="card" x="30" y="256" width="360" height="88" rx="8" stroke-width="1"/>
-    <rect class="purple" x="30" y="256" width="5" height="88" rx="2"/>
-    <text class="purple mono" x="50" y="282" font-size="14" font-weight="700">conn.table("points")</text>
-    <text class="text mono" x="50" y="306" font-size="13">t[(t.x &gt; t.y) &amp; (t.x &gt; 3)]</text>
-    <text class="muted sans" x="50" y="329" font-size="12.5">Rows of columns, no schema, queried in SQL</text>
+  <g transform="translate(467 131) scale(0.31)">
+  <rect class="tile" x="0" y="0" width="72" height="72" rx="8"/>
+  <rect class="blue" x="11" y="11" width="11" height="11" rx="2"/>
+  <rect class="blue-soft" x="24" y="11" width="11" height="11" rx="2"/>
+  <rect class="blue-soft" x="37" y="11" width="11" height="11" rx="2"/>
+  <rect class="blue" x="50" y="11" width="11" height="11" rx="2"/>
+  <rect class="blue" x="11" y="24" width="11" height="11" rx="2"/>
+  <rect class="blue" x="24" y="24" width="11" height="11" rx="2"/>
+  <rect class="blue-soft" x="37" y="24" width="11" height="11" rx="2"/>
+  <rect class="blue-soft" x="50" y="24" width="11" height="11" rx="2"/>
+  <rect class="blue-soft" x="11" y="37" width="11" height="11" rx="2"/>
+  <rect class="blue" x="24" y="37" width="11" height="11" rx="2"/>
+  <rect class="blue" x="37" y="37" width="11" height="11" rx="2"/>
+  <rect class="blue-soft" x="50" y="37" width="11" height="11" rx="2"/>
+  <rect class="blue-soft" x="11" y="50" width="11" height="11" rx="2"/>
+  <rect class="blue-soft" x="24" y="50" width="11" height="11" rx="2"/>
+  <rect class="blue" x="37" y="50" width="11" height="11" rx="2"/>
+  <rect class="blue" x="50" y="50" width="11" height="11" rx="2"/>
   </g>
+  <g transform="translate(411 257) scale(0.31)">
+  <rect class="tile" x="0" y="0" width="72" height="72" rx="8"/>
+  <text class="green mono" x="36" y="29" font-size="24" font-weight="700" text-anchor="middle">{ }</text>
+  <circle class="line" cx="16" cy="45" r="5"/>
+  <rect class="line" x="27" y="42" width="32" height="6" rx="3"/>
+  <circle class="line" cx="16" cy="59" r="5"/>
+  <rect class="line" x="27" y="56" width="22" height="6" rx="3"/>
+  </g>
+  <g transform="translate(439 257) scale(0.31)">
+  <rect class="tile-hit" x="0" y="0" width="72" height="72" rx="8"/>
+  <text class="green mono" x="36" y="29" font-size="24" font-weight="700" text-anchor="middle">{ }</text>
+  <circle class="green" cx="16" cy="45" r="5"/>
+  <rect class="green" x="27" y="42" width="32" height="6" rx="3"/>
+  <circle class="line" cx="16" cy="59" r="5"/>
+  <rect class="line" x="27" y="56" width="22" height="6" rx="3"/>
+  </g>
+  <g transform="translate(467 257) scale(0.31)">
+  <rect class="tile" x="0" y="0" width="72" height="72" rx="8"/>
+  <text class="green mono" x="36" y="29" font-size="24" font-weight="700" text-anchor="middle">{ }</text>
+  <circle class="line" cx="16" cy="45" r="5"/>
+  <rect class="line" x="27" y="42" width="32" height="6" rx="3"/>
+  <circle class="line" cx="16" cy="59" r="5"/>
+  <rect class="line" x="27" y="56" width="22" height="6" rx="3"/>
+  </g>
+  <rect class="purple-soft" x="411" y="383" width="18" height="6" rx="2"/>
+  <rect class="purple" x="431" y="383" width="18" height="6" rx="2"/>
+  <rect class="purple-soft" x="451" y="383" width="18" height="6" rx="2"/>
+  <rect class="purple-soft" x="471" y="383" width="18" height="6" rx="2"/>
+  <rect class="purple-soft" x="411" y="391" width="18" height="6" rx="2"/>
+  <rect class="purple" x="431" y="391" width="18" height="6" rx="2"/>
+  <rect class="purple-soft" x="451" y="391" width="18" height="6" rx="2"/>
+  <rect class="purple-soft" x="471" y="391" width="18" height="6" rx="2"/>
+  <rect class="purple-soft" x="411" y="399" width="18" height="6" rx="2"/>
+  <rect class="purple" x="431" y="399" width="18" height="6" rx="2"/>
+  <rect class="purple-soft" x="451" y="399" width="18" height="6" rx="2"/>
+  <rect class="purple-soft" x="471" y="399" width="18" height="6" rx="2"/>
 
-  <!-- arrows -->
-  <line class="blue-s" x1="398" y1="100" x2="538" y2="100" stroke-width="2"/>
-  <path class="blue" d="M548 100 L536 94 L536 106 z"/>
-  <text class="muted sans" x="466" y="91" font-size="12" text-anchor="middle">pickle + gzip</text>
-  <line class="green-s" x1="398" y1="200" x2="538" y2="200" stroke-width="2"/>
-  <path class="green" d="M548 200 L536 194 L536 206 z"/>
-  <text class="muted sans" x="466" y="191" font-size="12" text-anchor="middle">JSON text</text>
-  <line class="purple-s" x1="398" y1="300" x2="538" y2="300" stroke-width="2"/>
-  <path class="purple" d="M548 300 L536 294 L536 306 z"/>
-  <text class="muted sans" x="466" y="291" font-size="12" text-anchor="middle">compiled to SQL</text>
-
-  <!-- right: the file -->
-  <rect class="file" x="530" y="48" width="340" height="304" rx="10" stroke-width="1.5" stroke-dasharray="6 4"/>
-  <rect class="bg" x="736" y="40" width="122" height="18"/>
-  <text class="text mono" x="797" y="54" font-size="13" font-weight="700" text-anchor="middle">store.db</text>
-
-  <!-- shelve table -->
-  <g>
-    <rect class="card" x="550" y="64" width="300" height="72" rx="6" stroke-width="1"/>
-    <text class="blue mono" x="562" y="83" font-size="12" font-weight="700">cache</text>
-    <line class="grid" x1="550" y1="91" x2="850" y2="91" stroke-width="1"/>
-    <text class="muted mono" x="562" y="106" font-size="12">NAME</text>
-    <text class="muted mono" x="660" y="106" font-size="12">DATA</text>
-    <line class="grid" x1="650" y1="91" x2="650" y2="136" stroke-width="1"/>
-    <text class="text mono" x="562" y="126" font-size="12">img_001</text>
-    <text class="text mono" x="660" y="126" font-size="12">1f8b0800… (gzip)</text>
+  <!-- right: what comes out -->
+  <g transform="translate(628 104)" fill="none" class="blue-s" stroke-width="6" stroke-linecap="round"><circle cx="14" cy="0" r="12"/><path d="M27 0 H66 M54 0 V12 M66 0 V10"/></g>
+  <line class="blue-s" x1="712" y1="104" x2="748" y2="104" stroke-width="3" stroke-dasharray="2 7" stroke-linecap="round"/>
+  <g transform="translate(768 68)">
+  <rect class="tile" x="0" y="0" width="72" height="72" rx="8"/>
+  <circle class="blue" cx="50" cy="22" r="8"/>
+  <path class="blue" d="M8 60 L28 30 L44 52 L52 42 L64 60 z"/>
   </g>
-  <!-- documents table -->
-  <g>
-    <rect class="card" x="550" y="164" width="300" height="72" rx="6" stroke-width="1"/>
-    <text class="green mono" x="562" y="183" font-size="12" font-weight="700">people</text>
-    <line class="grid" x1="550" y1="191" x2="850" y2="191" stroke-width="1"/>
-    <text class="muted mono" x="562" y="206" font-size="12">NAME</text>
-    <text class="muted mono" x="620" y="206" font-size="12">DATA</text>
-    <line class="grid" x1="610" y1="191" x2="610" y2="236" stroke-width="1"/>
-    <text class="text mono" x="562" y="226" font-size="12">bob</text>
-    <text class="text mono" x="620" y="226" font-size="12">{"age":25,"city":"LDN"}</text>
+  <text class="text mono" x="734" y="164" font-size="16" font-weight="600" text-anchor="middle">cache["cat"]</text>
+  <g opacity="0.45">
+  <g transform="translate(628 194)">
+  <rect class="tile" x="0" y="0" width="72" height="72" rx="8"/>
+  <text class="green mono" x="36" y="29" font-size="24" font-weight="700" text-anchor="middle">{ }</text>
+  <circle class="line" cx="16" cy="45" r="5"/>
+  <rect class="line" x="27" y="42" width="32" height="6" rx="3"/>
+  <circle class="line" cx="16" cy="59" r="5"/>
+  <rect class="line" x="27" y="56" width="22" height="6" rx="3"/>
   </g>
-  <!-- rows table -->
-  <g>
-    <rect class="card" x="550" y="264" width="300" height="72" rx="6" stroke-width="1"/>
-    <text class="purple mono" x="562" y="283" font-size="12" font-weight="700">points</text>
-    <line class="grid" x1="550" y1="291" x2="850" y2="291" stroke-width="1"/>
-    <text class="muted mono" x="562" y="306" font-size="12">id</text>
-    <text class="muted mono" x="622" y="306" font-size="12">x</text>
-    <text class="muted mono" x="682" y="306" font-size="12">y</text>
-    <text class="muted mono" x="742" y="306" font-size="12">label</text>
-    <line class="grid" x1="610" y1="291" x2="610" y2="336" stroke-width="1"/>
-    <line class="grid" x1="670" y1="291" x2="670" y2="336" stroke-width="1"/>
-    <line class="grid" x1="730" y1="291" x2="730" y2="336" stroke-width="1"/>
-    <text class="text mono" x="562" y="326" font-size="12">1</text>
-    <text class="text mono" x="622" y="326" font-size="12">5</text>
-    <text class="text mono" x="682" y="326" font-size="12">2</text>
-    <text class="muted mono" x="742" y="326" font-size="12">NULL</text>
   </g>
-
-  <!-- bottom: why -->
-  <g class="sans" font-size="13">
-    <rect class="pill" x="30" y="370" width="268" height="32" rx="16" stroke-width="1"/>
-    <text class="text" x="164" y="391" text-anchor="middle">Shelves shrink text about 3.4×</text>
-    <rect class="pill" x="316" y="370" width="268" height="32" rx="16" stroke-width="1"/>
-    <text class="text" x="450" y="391" text-anchor="middle">flush() survives a crash</text>
-    <rect class="pill" x="602" y="370" width="268" height="32" rx="16" stroke-width="1"/>
-    <text class="text" x="736" y="391" text-anchor="middle">Processes can share the file</text>
+  <g opacity="0.45">
+  <g transform="translate(768 194)">
+  <rect class="tile" x="0" y="0" width="72" height="72" rx="8"/>
+  <text class="green mono" x="36" y="29" font-size="24" font-weight="700" text-anchor="middle">{ }</text>
+  <circle class="line" cx="16" cy="45" r="5"/>
+  <rect class="line" x="27" y="42" width="32" height="6" rx="3"/>
+  <circle class="line" cx="16" cy="59" r="5"/>
+  <rect class="line" x="27" y="56" width="22" height="6" rx="3"/>
   </g>
+  </g>
+  <g transform="translate(698 194)">
+  <rect class="tile-hit" x="0" y="0" width="72" height="72" rx="8"/>
+  <text class="green mono" x="36" y="29" font-size="24" font-weight="700" text-anchor="middle">{ }</text>
+  <circle class="green" cx="16" cy="45" r="5"/>
+  <rect class="green" x="27" y="42" width="32" height="6" rx="3"/>
+  <circle class="line" cx="16" cy="59" r="5"/>
+  <rect class="line" x="27" y="56" width="22" height="6" rx="3"/>
+  </g>
+  <g fill="none" class="green-s" stroke-linecap="round"><circle cx="734" cy="231" r="41" stroke-width="5"/><path d="M764 260 l12 12" stroke-width="9"/></g>
+  <text class="text mono" x="734" y="297" font-size="16" font-weight="600" text-anchor="middle">find(city="HK")</text>
+  <rect class="tile" x="628" y="320" width="212" height="76" rx="8"/>
+  <path class="purple-band" stroke="none" d="M629 395 L839 321 V387 a8 8 0 0 1 -8 8 z"/>
+  <line class="purple-s" x1="629" y1="395" x2="839" y2="321" stroke-width="2" stroke-dasharray="6 5"/>
+  <circle class="line" cx="650" cy="340" r="5"/>
+  <circle class="line" cx="672" cy="362" r="5"/>
+  <circle class="line" cx="690" cy="334" r="5"/>
+  <circle class="line" cx="712" cy="350" r="5"/>
+  <circle class="line" cx="738" cy="332" r="5"/>
+  <circle class="line" cx="766" cy="336" r="5"/>
+  <circle class="purple" cx="700" cy="382" r="6"/>
+  <circle class="purple" cx="734" cy="372" r="6"/>
+  <circle class="purple" cx="756" cy="384" r="6"/>
+  <circle class="purple" cx="782" cy="358" r="6"/>
+  <circle class="purple" cx="796" cy="378" r="6"/>
+  <circle class="purple" cx="818" cy="348" r="6"/>
+  <circle class="purple" cx="822" cy="374" r="6"/>
+  <text class="text mono" x="734" y="419" font-size="16" font-weight="600" text-anchor="middle">t[t.x &gt; t.y]</text>
 </svg>

@@ -6,7 +6,7 @@
 
 **Keep Python objects, JSON documents and queryable rows in one SQLite file.** For scripts, notebooks and data pipelines that need to save their work without setting up a database. Standard library only.
 
-![Your Python code stores objects with conn.shelve(), JSON documents with conn.documents() and rows with conn.table(), all in one SQLite file](doc/overview.svg)
+![Objects go into a shelve, JSON into documents and rows into a table, all layers of one file, store.db; you get them back by key, by field or by condition](doc/overview.svg)
 
 ```
 pip install sqlite-store
