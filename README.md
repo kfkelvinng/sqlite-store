@@ -27,7 +27,8 @@ with Connection("store.db") as conn:      # saved when the block ends
     print(dict(people.find(city="LDN")))  # {'bob': {'age': 25, 'city': 'LDN'}}
 
     runs = conn.table("runs")             # rows you can query, no schema
-    runs.extend([{"model": "a", "loss": 0.31}, {"model": "b", "loss": 0.12}])
+    runs.append(model="a", loss=0.31)
+    runs.append(model="b", loss=0.12)
     print({run["model"] for run in runs[runs.loss < 0.2]})  # {'b'}
 ```
 
@@ -183,7 +184,8 @@ from sqlite_shelve import Connection
 
 with Connection() as conn:  # in memory, so each run starts empty
     t = conn.table("points")  # no schema: a column appears the first time a row uses it
-    t.extend([{"x": 5, "y": 2}, {"x": 1, "y": 9}, {"x": 7, "label": "a"}])
+    t.append(x=5, y=2)        # add one row
+    t.extend([{"x": 1, "y": 9}, {"x": 7, "label": "a"}])  # or several, as dicts
 
     print(list(t[(t.x > t.y) & (t.x > 3)]))        # [{'id': 1, 'x': 5, 'y': 2, 'label': None}]
     print(len(t[t.label.isnull()]))                # 2
@@ -198,6 +200,24 @@ with Connection() as conn:  # in memory, so each run starts empty
 ```
 
 Wrap each comparison in parentheses and combine them with `&`, `|` and `~`, as in NumPy and pandas. More in [table.md](doc/table.md): every operation, how missing values behave, and indexes.
+
+**Rows from your own classes.** `append()` and `extend()` also take dataclass objects and namedtuples; each field is a column:
+
+```python
+from dataclasses import dataclass
+from sqlite_shelve import Connection
+
+@dataclass
+class Point:
+    x: int
+    y: int = None
+    label: str = None
+
+with Connection() as conn:
+    t = conn.table("points")
+    t.extend([Point(5, 2), Point(1, 9), Point(7, label="a")])
+    print(t[3])  # {'id': 3, 'x': 7, 'y': None, 'label': 'a'}
+```
 
 ### See the SQL behind a query
 

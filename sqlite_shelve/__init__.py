@@ -2,6 +2,7 @@ __version__ = "0.4.1"
 
 import pickle
 import bz2
+import dataclasses
 import gzip
 import json
 import logging
@@ -708,10 +709,21 @@ class _Op(Expr):
         return self.template.format(*parts), params
 
 
+def _as_mapping(row) -> Mapping:
+    """A row as a mapping: dicts as they are, dataclass objects and namedtuples by their fields."""
+    if isinstance(row, Mapping):
+        return row
+    if dataclasses.is_dataclass(row) and not isinstance(row, type):
+        return {f.name: getattr(row, f.name) for f in dataclasses.fields(row)}
+    if isinstance(row, tuple) and hasattr(row, "_fields"):
+        return dict(zip(row._fields, row))
+    raise TypeError(f"a row must be a dict, a dataclass object or a namedtuple, not {row!r}")
+
+
 class Table(_Store):
     """Rows of named columns in one SQLite table, with NumPy-style queries.
 
-    t.append({"x": 5, "y": 2}); t[(t.x > t.y) & (t.x > 3)]
+    t.append(x=5, y=2); t[(t.x > t.y) & (t.x > 3)]
     Each row has an integer "id". New keys become new columns. Values must be
     int, float, str, bytes, bool (stored as 1/0) or None.
     """
@@ -765,13 +777,24 @@ class Table(_Store):
             _quote(key)
             _check_value(value)
 
-    def append(self, row: Mapping) -> int:
-        """Add a row and return its id. Keys not seen before become new columns."""
+    def append(self, row=None, /, **columns) -> int:
+        """Add a row and return its id: t.append(x=5, y=2), or t.append(row).
+
+        row is a dict, a dataclass object or a namedtuple. Given both, keywords
+        add to the row and win over it. Names not seen before become new columns.
+        """
+        if row is None:
+            if not columns:
+                raise TypeError("append() needs a row, such as t.append(x=5); t.append({}) adds an empty one")
+            row = columns
+        elif columns:
+            row = {**_as_mapping(row), **columns}
         return self.extend([row])[0]
 
     def extend(self, rows) -> list:
         """Add several rows; return their ids. Faster than calling append for each.
 
+        Each row is a dict, a dataclass object or a namedtuple.
         If a row can't be added, the ones before it stay added.
         """
         ids = []
@@ -779,6 +802,8 @@ class Table(_Store):
         keys, sql = None, ""
         cursor = self._conn.cursor()
         for row in rows:
+            if type(row) is not dict:
+                row = _as_mapping(row)
             self._check_row(row)
             if tuple(row) != keys:  # rows with the same keys share one INSERT
                 keys = tuple(row)
