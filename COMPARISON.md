@@ -27,7 +27,7 @@ sqlite-store is the only library here that combines **typed shelves, built-in co
 | Pluggable serializer (JSON etc., not just pickle) | Partial (`documents()` stores JSON; shelves always use pickle) | ❌ | ❌ | ✅ | ✅ |
 | Open modes `r` / `w` / `c` / `n` | Partial (`rw` or read-only) | ✅ | ✅ | ✅ | n/a |
 | Choose per-write or batched commits | Batched only | Per-write only | Per-write only | ✅ either | Per-write, plus `transact()` |
-| Safe with several threads | ❌ (one connection per thread) | ❌ | ❌ | ✅ (one background writer thread) | ✅ |
+| Safe with several threads | ✅ With one connection per thread | ❌ | ❌ | ✅ (one background writer thread) | ✅ |
 | Safe with several processes | ✅ Basic (WAL mode, configurable wait) | ❌ | Basic | Basic | ✅ (designed for it) |
 | Atomic insert-if-absent | ✅ `acquire()` | ❌ | ❌ | ❌ | ✅ `add()` |
 | Atomic counters (`incr` / `decr`) | ❌ | ❌ | ❌ | ❌ | ✅ |
@@ -56,7 +56,7 @@ sqlite-store is the only library here that combines **typed shelves, built-in co
 | Open modes | Read-write or read-only, for the whole file (a `?mode=ro` URI) or one shelf or table | dbm flags `r` / `w` / `c` / `n`, plus file permissions |
 | Dict API | Full `MutableMapping`: `[]`, `del`, `in`, `len`, iteration, `get`, `pop`, `popitem`, `setdefault`, `update`, `clear`, `keys` / `values` / `items` | The same, plus `has_key` |
 | Extras | `acquire()`: atomic insert-if-absent, usable as a simple claim; `find()`, table queries and `join()` | `get_many()` / `select()`: batched key lookups |
-| Threads | One connection per thread: a connection can be passed between threads (`check_same_thread=False`), but has no locking for use by several at once | Documented as not thread-safe |
+| Threads | Safe when each thread opens its own connection. One connection can be passed between threads (`check_same_thread=False`), but has no locking for use by several at once | Documented as not thread-safe |
 | Tests / docs | pytest suite, CI on Linux and Windows; README and docs | 49 tests, Sphinx docs |
 
 ## Fixed problems
