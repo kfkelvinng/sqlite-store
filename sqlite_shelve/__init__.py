@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import time
+import zlib
 
 import sqlite3
 
@@ -24,6 +25,14 @@ class TableNotFoundError(AssertionError):
 
     It is an AssertionError because versions before 0.4.1 raised that.
     """
+
+
+class DictionaryNotFoundError(RuntimeError):
+    """Raised when a shelf value needs a compression dictionary that isn't in the file."""
+
+
+# Where compression dictionaries are kept, at most one for each shelf: (SHELF, DATA)
+_DICTIONARIES = "_shelve_dictionaries"
 
 
 def _sql_literal(value) -> str:
@@ -290,8 +299,11 @@ class Connection:
     def _require_table(self, name: str, default: str, mode: str):
         """In a read-only mode, check the table exists, since it can't be created.
 
-        A missing name means the default table.
+        A missing name means the default table. The dictionaries' own table is
+        never opened as a store, because changing it could make values unreadable.
         """
+        if isinstance(name, str) and name.lower() == _DICTIONARIES:
+            raise ValueError(f"{name!r} is where compression dictionaries are kept; use another name")
         if "w" in mode:
             return
         name = default if name is None else name
@@ -360,6 +372,7 @@ class _Store:
 class SqliteShelve(_Store, MutableMapping[str, V]):
     _default_table = "SHELVE"
     _data_type = "BLOB"
+    _dictionary: Optional[bytes] = None  # read from the file when a value first needs it
 
     def __init__(self, _conn_sh: "Connection", table_name: str = None, mode: str = "rw", compresslevel: int = 6):
         if not isinstance(compresslevel, int) or not 0 <= compresslevel <= 9:
@@ -399,13 +412,34 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
         return gzip.compress(pickle.dumps(value), self._compresslevel)
 
     def _decode(self, data):
-        return self._decompress(data)
+        return pickle.loads(self._decompress(data))
 
-    @staticmethod
-    def _decompress(blb):
+    def _decompress(self, blb) -> bytes:
+        """The pickled bytes of a stored value. The first bytes say how it was compressed."""
         if blb[0:2] == b'\x1f\x8b':
-            return pickle.loads(gzip.decompress(blb))
-        return pickle.loads(bz2.decompress(blb))
+            return gzip.decompress(blb)
+        if blb[0:1] != b'\x78':
+            return bz2.decompress(blb)
+        if self._dictionary is None:
+            self._load_dictionary()
+        # zlib's format puts the checksum of the dictionary it needs in bytes 2 to 5 (RFC 1950)
+        if self._dictionary is None or blb[2:6] != zlib.adler32(self._dictionary).to_bytes(4, "big"):
+            raise DictionaryNotFoundError(
+                f"the dictionary for this value of {self.table_name!r} isn't in the {_DICTIONARIES} table. "
+                "If the shelf was renamed, or copied from another file, its row there has to match.")
+        unzip = zlib.decompressobj(zdict=self._dictionary)
+        data = unzip.decompress(blb) + unzip.flush()
+        if not unzip.eof:
+            raise EOFError("a stored value ends too early: the file may be damaged")
+        return data
+
+    def _load_dictionary(self):
+        """Read this shelf's dictionary, if it has one. Once saved, it never changes."""
+        if self._conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", [_DICTIONARIES]).fetchone():
+            row = self._conn.execute(
+                f"SELECT DATA FROM {_DICTIONARIES} WHERE SHELF = ?", [self.table_name]).fetchone()
+            if row is not None:
+                self._dictionary = row[0]
 
     def __setitem__(self, key: str, value: V):
         self._write(f"INSERT INTO {self._sql_name} (NAME, DATA) VALUES (?,?)",
