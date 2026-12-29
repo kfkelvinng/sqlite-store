@@ -25,10 +25,9 @@ def db(tmp_path):
 def store_with_dictionary(conn, key="a", value=None, shelf="t"):
     """Store a value compressed with a dictionary using only the documented format."""
     zdict = pickle.dumps(record(0))
-    conn._conn.execute("CREATE TABLE IF NOT EXISTS _shelve_dictionaries (SEQ INTEGER PRIMARY KEY, "
-                       "ID INTEGER NOT NULL, SHELF TEXT NOT NULL, CREATED TEXT, DATA BLOB NOT NULL)")
-    conn._conn.execute("INSERT INTO _shelve_dictionaries (ID, SHELF, DATA) VALUES (?,?,?)",
-                       [zlib.adler32(zdict), shelf, zdict])
+    conn._conn.execute("CREATE TABLE IF NOT EXISTS _shelve_dictionaries "
+                       "(SHELF TEXT PRIMARY KEY COLLATE NOCASE, DATA BLOB NOT NULL)")
+    conn._conn.execute("INSERT INTO _shelve_dictionaries VALUES (?,?)", [shelf, zdict])
     c = zlib.compressobj(6, zdict=zdict)
     blob = c.compress(pickle.dumps(record(1) if value is None else value)) + c.flush()
     conn._conn.execute(f"INSERT INTO {shelf} VALUES (?,?)", [key, blob])
@@ -56,18 +55,22 @@ def test_joins_read_values_stored_with_a_dictionary():
         assert [page for _, page in hits.join(pages, hits.url == pages.key)] == [record(1)]
 
 
-@pytest.mark.parametrize("drop", [True, False])
-def test_missing_dictionary_says_so(db, drop):
+@pytest.mark.parametrize("damage", [
+    "DROP TABLE _shelve_dictionaries",
+    "DELETE FROM _shelve_dictionaries",
+    "UPDATE _shelve_dictionaries SET DATA = X'00'",
+], ids=["no table", "no row", "another dictionary"])
+def test_missing_dictionary_says_so(db, damage):
     with ss.Connection(db) as conn:
         conn.shelve("t")
         store_with_dictionary(conn)
     raw = sqlite3.connect(db)
-    raw.execute("DROP TABLE _shelve_dictionaries" if drop else "DELETE FROM _shelve_dictionaries")
+    raw.execute(damage)
     raw.commit()
     raw.close()
     with ss.Connection(db) as conn:
         shelf = conn.shelve("t")
-        with pytest.raises(ss.DictionaryNotFoundError, match="%08x" % zlib.adler32(pickle.dumps(record(0)))):
+        with pytest.raises(ss.DictionaryNotFoundError, match="'t'"):
             shelf["a"]
         with pytest.raises(ss.DictionaryNotFoundError):  # not hidden as a missing key
             shelf.get("a", "default")

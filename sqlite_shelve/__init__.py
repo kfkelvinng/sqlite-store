@@ -31,7 +31,7 @@ class DictionaryNotFoundError(RuntimeError):
     """Raised when a shelf value needs a compression dictionary that isn't in the file."""
 
 
-# Where compression dictionaries are kept: (SEQ, ID, SHELF, CREATED, DATA)
+# Where compression dictionaries are kept, at most one for each shelf: (SHELF, DATA)
 _DICTIONARIES = "_shelve_dictionaries"
 
 
@@ -140,7 +140,6 @@ class Connection:
         self._sql_json = sql_json
         self._log_sql = log_sql
         self._tracers = []
-        self._dictionaries = {}
         if "w" not in mode:
             import pathlib
             uri_str = pathlib.Path(path_str).absolute().as_uri() + "?mode=ro"
@@ -313,23 +312,6 @@ class Connection:
         if found is None:
             raise TableNotFoundError(f"no table {name!r} in this database, and mode={mode!r} can't create it")
 
-    def _has_dictionaries(self) -> bool:
-        return self._conn.execute(  # sqlite_schema needs SQLite 3.33
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", [_DICTIONARIES]).fetchone() is not None
-
-    def _dictionary(self, checksum: int) -> bytes:
-        """The compression dictionary with this checksum, remembered once it has been read."""
-        if checksum not in self._dictionaries:
-            row = None
-            if self._has_dictionaries():
-                row = self._conn.execute(f"SELECT DATA FROM {_DICTIONARIES} WHERE ID = ?", [checksum]).fetchone()
-            if row is None:
-                raise DictionaryNotFoundError(
-                    f"this value needs compression dictionary {checksum:08x}, which isn't in this file's "
-                    f"{_DICTIONARIES} table. If the shelf was copied from another file, copy that table too.")
-            self._dictionaries[checksum] = row[0]
-        return self._dictionaries[checksum]
-
     def shelve(self, shelve_name: str = None, mode="rw", compresslevel: int = 6) -> "SqliteShelve":
         """A dict of pickled, compressed values.
 
@@ -387,20 +369,10 @@ class _Store:
         return self._conn_sh._write(sql, params, cursor)
 
 
-def _dictionary_checksum(blb: bytes) -> Optional[int]:
-    """The checksum of the dictionary a stored value was compressed with; None if it used none.
-
-    zlib's own format has this: a flag in the second byte says that a
-    dictionary was used, and its checksum follows (RFC 1950).
-    """
-    if blb[0:1] == b'\x78' and len(blb) >= 6 and blb[1] & 0x20:
-        return int.from_bytes(blb[2:6], "big")
-    return None
-
-
 class SqliteShelve(_Store, MutableMapping[str, V]):
     _default_table = "SHELVE"
     _data_type = "BLOB"
+    _dictionary: Optional[bytes] = None  # read from the file when a value first needs it
 
     def __init__(self, _conn_sh: "Connection", table_name: str = None, mode: str = "rw", compresslevel: int = 6):
         if not isinstance(compresslevel, int) or not 0 <= compresslevel <= 9:
@@ -446,14 +418,28 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
         """The pickled bytes of a stored value. The first bytes say how it was compressed."""
         if blb[0:2] == b'\x1f\x8b':
             return gzip.decompress(blb)
-        checksum = _dictionary_checksum(blb)
-        if checksum is None:
+        if blb[0:1] != b'\x78':
             return bz2.decompress(blb)
-        unzip = zlib.decompressobj(zdict=self._conn_sh._dictionary(checksum))
+        if self._dictionary is None:
+            self._load_dictionary()
+        # zlib's format puts the checksum of the dictionary it needs in bytes 2 to 5 (RFC 1950)
+        if self._dictionary is None or blb[2:6] != zlib.adler32(self._dictionary).to_bytes(4, "big"):
+            raise DictionaryNotFoundError(
+                f"the dictionary for this value of {self.table_name!r} isn't in the {_DICTIONARIES} table. "
+                "If the shelf was renamed, or copied from another file, its row there has to match.")
+        unzip = zlib.decompressobj(zdict=self._dictionary)
         data = unzip.decompress(blb) + unzip.flush()
         if not unzip.eof:
             raise EOFError("a stored value ends too early: the file may be damaged")
         return data
+
+    def _load_dictionary(self):
+        """Read this shelf's dictionary, if it has one. Once saved, it never changes."""
+        if self._conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", [_DICTIONARIES]).fetchone():
+            row = self._conn.execute(
+                f"SELECT DATA FROM {_DICTIONARIES} WHERE SHELF = ?", [self.table_name]).fetchone()
+            if row is not None:
+                self._dictionary = row[0]
 
     def __setitem__(self, key: str, value: V):
         self._write(f"INSERT INTO {self._sql_name} (NAME, DATA) VALUES (?,?)",
