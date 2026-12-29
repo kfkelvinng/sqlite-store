@@ -40,6 +40,11 @@ setup(
     packages=["sqlite_shelve"],
     package_data={"sqlite_shelve": ["py.typed"]},
     python_requires=">=3.9",
+    extras_require={  # only for shelves opened with these; everything else needs no other package
+        "zstd": ['backports.zstd; python_version < "3.14"'],
+        "lz4": ["lz4"],
+        "brotli": ["brotli"],
+    },
     keywords=["sqlite", "shelve", "dict", "cache", "pickle", "json", "document store"],
     classifiers=[
         "Development Status :: 4 - Beta",
@@ -52,6 +57,7 @@ setup(
         "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
+        "Programming Language :: Python :: 3.14",
         "Topic :: Database",
         "Typing :: Typed",
     ],

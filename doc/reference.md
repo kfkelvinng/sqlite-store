@@ -36,11 +36,13 @@ Each method takes a name and an optional `mode`, and creates the table if it isn
 
 | Method | Name if you leave it out | What it opens |
 |---|---|---|
-| `conn.shelve(name, mode="rw", compresslevel=6)` | `SHELVE` | A dict of pickled, compressed values |
+| `conn.shelve(name, mode="rw", compresslevel=6, compression="gzip")` | `SHELVE` | A dict of pickled, compressed values |
 | `conn.documents(name, mode="rw")` | `DOCUMENTS` | A dict of JSON documents you can query by field |
 | `conn.table(name, mode="rw")` | `ROWS` | Rows of columns you can query |
 
 `mode="r"` opens one shelf or table read-only: writing to it raises an error, and so does opening one that doesn't exist. Other shelves in the file, and the same shelf opened again without `mode="r"`, can still be written. To make the whole file read-only, use `Connection(path, mode="r")`.
+
+`compression` is the format for the values a shelf stores: `"gzip"`, `"zlib"`, `"bz2"`, `"xz"`, `"zstd"`, `"lz4"` or `"brotli"`. [Which compression to choose](compress_lib.md) compares them, with the levels each one has. Any shelf reads them all.
 
 `compresslevel` is how hard gzip works on the values a shelf stores: 1 is fastest, 9 is smallest, and 0 doesn't compress. It applies only to values stored through that shelf and isn't saved in the file, so pass it each time you open the shelf to write. On real files (Python source, C headers, JSON, compiled libraries), level 6 compressed about 2 to 3 times faster than level 9, and the result was 0.3 to 2.3% larger. Before 0.4.0, shelves always used level 9. For many small, similar values, [share a dictionary](compression.md) instead.
 
@@ -54,6 +56,7 @@ Each method takes a name and an optional `mode`, and creates the table if it isn
 | Writing through a read-only connection, or opening a table that doesn't exist on one | `sqlite3.OperationalError`: attempt to write a readonly database |
 | Writing to a shelf or table opened with `mode="r"` | `sqlite3.OperationalError`, naming the shelf or table |
 | Opening a table that doesn't exist with `mode="r"`, as in `conn.shelve("name", mode="r")` | `TableNotFoundError`, naming the missing table. It's a kind of `AssertionError`, which versions before 0.4.1 raised. |
+| Using `compression="zstd"`, `"lz4"` or `"brotli"`, or reading such a value, without its package | `ImportError`, saying what to install |
 | Reading a value whose [compression dictionary](compression.md) isn't in the file | `DictionaryNotFoundError`, naming the shelf |
 | Opening a file that isn't a SQLite database | `sqlite3.DatabaseError`: file is not a database |
 | Storing a value that isn't JSON in a document shelve, or isn't a plain value in a table | `TypeError`; for `NaN` and `Infinity` in a document, `ValueError` |
