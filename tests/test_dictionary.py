@@ -1,3 +1,4 @@
+import bz2
 import pickle
 import random
 import sqlite3
@@ -25,10 +26,9 @@ def db(tmp_path):
 def store_with_dictionary(conn, key="a", value=None, shelf="t"):
     """Store a value compressed with a dictionary using only the documented format."""
     zdict = pickle.dumps(record(0))
-    conn._conn.execute("CREATE TABLE IF NOT EXISTS _shelve_dictionaries (SEQ INTEGER PRIMARY KEY, "
-                       "ID INTEGER NOT NULL, SHELF TEXT NOT NULL, CREATED TEXT, DATA BLOB NOT NULL)")
-    conn._conn.execute("INSERT INTO _shelve_dictionaries (ID, SHELF, DATA) VALUES (?,?,?)",
-                       [zlib.adler32(zdict), shelf, zdict])
+    conn._conn.execute("CREATE TABLE IF NOT EXISTS _shelve_dictionaries "
+                       "(SHELF TEXT PRIMARY KEY COLLATE NOCASE, DATA BLOB NOT NULL)")
+    conn._conn.execute("INSERT INTO _shelve_dictionaries VALUES (?,?)", [shelf, zdict])
     c = zlib.compressobj(6, zdict=zdict)
     blob = c.compress(pickle.dumps(record(1) if value is None else value)) + c.flush()
     conn._conn.execute(f"INSERT INTO {shelf} VALUES (?,?)", [key, blob])
@@ -56,18 +56,22 @@ def test_joins_read_values_stored_with_a_dictionary():
         assert [page for _, page in hits.join(pages, hits.url == pages.key)] == [record(1)]
 
 
-@pytest.mark.parametrize("drop", [True, False])
-def test_missing_dictionary_says_so(db, drop):
+@pytest.mark.parametrize("damage", [
+    "DROP TABLE _shelve_dictionaries",
+    "DELETE FROM _shelve_dictionaries",
+    "UPDATE _shelve_dictionaries SET DATA = X'00'",
+], ids=["no table", "no row", "another dictionary"])
+def test_missing_dictionary_says_so(db, damage):
     with ss.Connection(db) as conn:
         conn.shelve("t")
         store_with_dictionary(conn)
     raw = sqlite3.connect(db)
-    raw.execute("DROP TABLE _shelve_dictionaries" if drop else "DELETE FROM _shelve_dictionaries")
+    raw.execute(damage)
     raw.commit()
     raw.close()
     with ss.Connection(db) as conn:
         shelf = conn.shelve("t")
-        with pytest.raises(ss.DictionaryNotFoundError, match="%08x" % zlib.adler32(pickle.dumps(record(0)))):
+        with pytest.raises(ss.DictionaryNotFoundError, match="'t'"):
             shelf["a"]
         with pytest.raises(ss.DictionaryNotFoundError):  # not hidden as a missing key
             shelf.get("a", "default")
@@ -107,7 +111,10 @@ def blob(shelf, key):
 
 
 def dictionaries(conn):
-    return conn._conn.execute("SELECT COUNT(*) FROM _shelve_dictionaries").fetchone()[0]
+    try:
+        return conn._conn.execute("SELECT COUNT(*) FROM _shelve_dictionaries").fetchone()[0]
+    except sqlite3.OperationalError:  # no such table
+        return 0
 
 
 def test_build_dictionary_shrinks_new_values_and_leaves_old_ones(db):
@@ -189,24 +196,9 @@ def test_build_dictionary_changes_nothing_when_it_would_not_help(values):
         shelf = conn.shelve("t")
         shelf.update({str(i): v for i, v in enumerate(values)})
         assert shelf.build_dictionary() == 0.0
-        assert not conn._has_dictionaries()
+        assert dictionaries(conn) == 0
         shelf["new"] = 1
         assert blob(shelf, "new")[:2] == b"\x1f\x8b"
-
-
-def test_calling_it_again_adds_a_dictionary_only_if_the_values_changed():
-    with ss.Connection() as conn:
-        shelf = conn.shelve("t")
-        fill(shelf)
-        first = shelf.build_dictionary()
-        assert shelf.build_dictionary() == pytest.approx(first, abs=0.1)
-        assert dictionaries(conn) == 1
-        shelf["old"] = "kept"
-        for i in range(300):
-            shelf[str(i)] = {"title": f"A quite different kind of value, number {i}", "lines": ["same text"] * 3}
-        assert shelf.build_dictionary() > 0.3
-        assert dictionaries(conn) == 2
-        assert shelf["old"] == "kept"  # still uses the first one
 
 
 def test_clear_keeps_the_dictionary():
@@ -218,19 +210,6 @@ def test_clear_keeps_the_dictionary():
         assert dictionaries(conn) == 1
         shelf["a"] = record(1)
         assert conn.shelve("t")["a"] == record(1)
-
-
-def test_dictionaries_with_the_same_checksum_are_told_apart():
-    a, b = b"\x01\x00\x01" + b"x" * 50, b"\x00\x02\x00" + b"x" * 50
-    assert zlib.adler32(a) == zlib.adler32(b)
-    with ss.Connection() as conn:
-        one, two = conn.shelve("one"), conn.shelve("two")
-        one._save_dictionary(a)
-        two._save_dictionary(b)
-        assert one._dictionary != two._dictionary
-        one["a"], two["a"] = "x" * 40, "x" * 41
-        conn._dictionaries.clear()
-        assert (one["a"], two["a"]) == ("x" * 40, "x" * 41)
 
 
 def test_build_dictionary_fails_cleanly_while_another_writer_holds_the_lock(db):
@@ -258,4 +237,56 @@ def test_where_dictionaries_are_not_available(method):
             getattr(conn.shelve("t", compresslevel=0), method)()
         with pytest.raises(TypeError, match="aren't compressed"):
             getattr(conn.documents("d"), method)()
-        assert not conn._has_dictionaries()
+        assert dictionaries(conn) == 0
+
+
+def test_a_shelf_has_one_dictionary_for_good():
+    with ss.Connection() as conn:
+        shelf = conn.shelve("t")
+        fill(shelf)
+        assert shelf.build_dictionary() > 0.4
+        first = shelf._dictionary
+        shelf["old"] = "kept"
+        assert shelf.build_dictionary() == 0.0
+        assert conn.shelve("T").build_dictionary() == 0.0  # SQLite ignores case
+        assert dictionaries(conn) == 1
+        assert conn.shelve("t")._dictionary == first
+        assert shelf["old"] == "kept"
+
+
+def test_two_connections_building_at_once_share_one_dictionary(db, monkeypatch):
+    with ss.Connection(db) as conn, ss.Connection(db) as other:
+        shelf, theirs = conn.shelve("t"), other.shelve("t")
+        fill(shelf)
+        conn.flush()
+        write, built = shelf._write, []
+
+        def write_after_the_other(sql, params=()):
+            if not built:
+                built.append(theirs.build_dictionary())
+            return write(sql, params)
+        monkeypatch.setattr(shelf, "_write", write_after_the_other)
+        shelf.build_dictionary()
+        monkeypatch.undo()
+        assert built[0] > 0.4
+        assert dictionaries(conn) == 1
+        assert shelf._dictionary == theirs._dictionary
+        shelf["mine"] = record(1)
+        conn.flush()
+        assert theirs["mine"] == record(1)
+
+
+def test_storing_the_values_again_uses_the_dictionary(db):
+    with ss.Connection(db) as conn:
+        shelf = conn.shelve("t")
+        fill(shelf)
+        shelf._conn.execute("INSERT INTO t VALUES ('bz2', ?)", [bz2.compress(pickle.dumps(record(1000)))])
+        want = dict(shelf)
+        shelf.build_dictionary()
+        size = "SELECT SUM(LENGTH(DATA)) FROM t"
+        before = conn._conn.execute(size).fetchone()[0]
+        for key in list(shelf):
+            shelf[key] = shelf[key]
+        assert conn._conn.execute(size).fetchone()[0] < 0.6 * before
+        assert {blob(shelf, key)[:1] for key in shelf} == {b"\x78"}
+        assert dict(shelf) == want

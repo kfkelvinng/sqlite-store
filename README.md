@@ -6,11 +6,13 @@
 
 **Keep Python objects, JSON documents and queryable rows in one SQLite file.** For scripts, notebooks and data pipelines that need to save their work without setting up a database. Standard library only.
 
-![Your Python code stores objects with conn.shelve(), JSON documents with conn.documents() and rows with conn.table(), all in one SQLite file](doc/overview.svg)
+![conn.shelve() stores any Python object, compressed, conn.documents() stores JSON you search by field, and conn.table() stores rows you filter by any condition, all in one SQLite file, store.db, that is crash-safe, works across processes and needs no other packages](doc/overview.svg)
 
 ```
 pip install sqlite-store
 ```
+
+Or skip pip: copy the [`sqlite_shelve`](sqlite_shelve) folder into your project. It needs only Python 3.9 or later.
 
 The package is `sqlite-store`; the module you import is `sqlite_shelve`:
 
@@ -127,11 +129,13 @@ with Connection("store.db") as conn:
     for i in range(1000):
         members[f"user-{i}"] = {"name": f"User {i}", "email": f"user{i}@example.com", "active": i % 3 == 0}
 
-    saving = members.build_dictionary()  # new values use it from now on
-    print(saving > 0.5)                  # True: they take less than half the space
+    members.build_dictionary()  # once per shelf; new values use it from now on
+
+    for key in list(members):   # optional: store the older values again, so they use it too
+        members[key] = members[key]
 ```
 
-In tests, new values took about 75% less space for small records and 57% less for short HTML pages, but only about 15 to 20% less for pages of 26 KB. Versions up to 0.6.0 can't read values stored this way. More in [compression.md](doc/compression.md).
+In tests, new values took about 74% less space for small records and about 50% less for short HTML pages, but only about 10% less for pages of 45 KB. Versions up to 0.6.0 can't read values stored this way. Run the loop while no other process is writing to the shelf. The file itself shrinks once you run SQLite's `VACUUM`. More in [compression.md](doc/compression.md).
 
 **Type hints.** Annotate a shelve with its value type, and type checkers such as mypy check what you store and read:
 

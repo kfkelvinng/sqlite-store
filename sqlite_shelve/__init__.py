@@ -4,6 +4,7 @@ import pickle
 import bz2
 import dataclasses
 import gzip
+import itertools
 import json
 import logging
 import re
@@ -31,7 +32,7 @@ class DictionaryNotFoundError(RuntimeError):
     """Raised when a shelf value needs a compression dictionary that isn't in the file."""
 
 
-# Where compression dictionaries are kept: (SEQ, ID, SHELF, CREATED, DATA)
+# Where compression dictionaries are kept, at most one for each shelf: (SHELF, DATA)
 _DICTIONARIES = "_shelve_dictionaries"
 _DICTIONARY_SIZE = 32768 - 262  # the furthest back that zlib looks
 
@@ -141,7 +142,6 @@ class Connection:
         self._sql_json = sql_json
         self._log_sql = log_sql
         self._tracers = []
-        self._dictionaries = {}
         if "w" not in mode:
             import pathlib
             uri_str = pathlib.Path(path_str).absolute().as_uri() + "?mode=ro"
@@ -314,23 +314,6 @@ class Connection:
         if found is None:
             raise TableNotFoundError(f"no table {name!r} in this database, and mode={mode!r} can't create it")
 
-    def _has_dictionaries(self) -> bool:
-        return self._conn.execute(  # sqlite_schema needs SQLite 3.33
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", [_DICTIONARIES]).fetchone() is not None
-
-    def _dictionary(self, checksum: int) -> bytes:
-        """The compression dictionary with this checksum, remembered once it has been read."""
-        if checksum not in self._dictionaries:
-            row = None
-            if self._has_dictionaries():
-                row = self._conn.execute(f"SELECT DATA FROM {_DICTIONARIES} WHERE ID = ?", [checksum]).fetchone()
-            if row is None:
-                raise DictionaryNotFoundError(
-                    f"this value needs compression dictionary {checksum:08x}, which isn't in this file's "
-                    f"{_DICTIONARIES} table. If the shelf was copied from another file, copy that table too.")
-            self._dictionaries[checksum] = row[0]
-        return self._dictionaries[checksum]
-
     def shelve(self, shelve_name: str = None, mode="rw", compresslevel: int = 6) -> "SqliteShelve":
         """A dict of pickled, compressed values.
 
@@ -388,18 +371,7 @@ class _Store:
         return self._conn_sh._write(sql, params, cursor)
 
 
-def _dictionary_checksum(blb: bytes) -> Optional[int]:
-    """The checksum of the dictionary a stored value was compressed with; None if it used none.
-
-    zlib's own format has this: a flag in the second byte says that a
-    dictionary was used, and its checksum follows (RFC 1950).
-    """
-    if blb[0:1] == b'\x78' and len(blb) >= 6 and blb[1] & 0x20:
-        return int.from_bytes(blb[2:6], "big")
-    return None
-
-
-def _with_dictionary(data: bytes, start) -> bytes:
+def _compress_from(start, data: bytes) -> bytes:
     """Compress with a copy of a compressor that has a dictionary loaded; loading one is slow."""
     c = start.copy()
     return c.compress(data) + c.flush()
@@ -408,8 +380,8 @@ def _with_dictionary(data: bytes, start) -> bytes:
 class SqliteShelve(_Store, MutableMapping[str, V]):
     _default_table = "SHELVE"
     _data_type = "BLOB"
-    _dictionary: Optional[int] = None  # the checksum of the dictionary for new values
-    _compressor: Any = None  # a compressor with that dictionary loaded, copied for each value
+    _dictionary: Optional[bytes] = None
+    _compressor: Any = None  # has the dictionary loaded, and is copied for each value
 
     def __init__(self, _conn_sh: "Connection", table_name: str = None, mode: str = "rw", compresslevel: int = 6):
         if not isinstance(compresslevel, int) or not 0 <= compresslevel <= 9:
@@ -447,12 +419,10 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
         return self.keys()
 
     def _encode(self, value):
-        return self._compress(pickle.dumps(value))
-
-    def _compress(self, data: bytes) -> bytes:
+        data = pickle.dumps(value)
         if self._compressor is None:
             return gzip.compress(data, self._compresslevel)
-        return _with_dictionary(data, self._compressor)
+        return _compress_from(self._compressor, data)
 
     def _decode(self, data):
         return pickle.loads(self._decompress(data))
@@ -461,105 +431,74 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
         """The pickled bytes of a stored value. The first bytes say how it was compressed."""
         if blb[0:2] == b'\x1f\x8b':
             return gzip.decompress(blb)
-        checksum = _dictionary_checksum(blb)
-        if checksum is None:
+        if blb[0:1] != b'\x78':
             return bz2.decompress(blb)
-        unzip = zlib.decompressobj(zdict=self._conn_sh._dictionary(checksum))
+        if self._dictionary is None:
+            self._load_dictionary()
+        # zlib's format puts the checksum of the dictionary it needs in bytes 2 to 5 (RFC 1950)
+        if self._dictionary is None or blb[2:6] != zlib.adler32(self._dictionary).to_bytes(4, "big"):
+            raise DictionaryNotFoundError(
+                f"the dictionary for this value of {self.table_name!r} isn't in the {_DICTIONARIES} table. "
+                "If the shelf was renamed, or copied from another file, its row there has to match.")
+        unzip = zlib.decompressobj(zdict=self._dictionary)
         data = unzip.decompress(blb) + unzip.flush()
         if not unzip.eof:
             raise EOFError("a stored value ends too early: the file may be damaged")
         return data
 
     def _load_dictionary(self):
-        """Compress new values with this shelf's newest dictionary, if it has one."""
-        if self._data_type != "BLOB" or self._compresslevel == 0 or not self._conn_sh._has_dictionaries():
-            return
-        row = self._conn.execute(  # NOCASE: SQLite ignores case in table names
-            f"SELECT ID, DATA FROM {_DICTIONARIES} WHERE SHELF = ? COLLATE NOCASE ORDER BY SEQ DESC LIMIT 1",
-            [self.table_name]).fetchone()
-        if row is not None and row[0] != self._dictionary:
-            self._dictionary = row[0]
-            self._compressor = zlib.compressobj(self._compresslevel, zdict=row[1])
-
-    def _check_compresses(self, method: str):
-        self._check_writable()
-        if self._compresslevel == 0:
-            raise ValueError(f"{method}() needs a shelf that compresses, and this one has compresslevel=0")
+        """Read this shelf's dictionary, if it has one. Once saved, it never changes."""
+        if self._conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", [_DICTIONARIES]).fetchone():
+            row = self._conn.execute(
+                f"SELECT DATA FROM {_DICTIONARIES} WHERE SHELF = ?", [self.table_name]).fetchone()
+            if row is not None:
+                self._dictionary = row[0]
+                if self._compresslevel > 0:
+                    self._compressor = zlib.compressobj(self._compresslevel, zdict=row[0])
 
     def build_dictionary(self) -> float:
         """Make small, similar values take less space, by sharing what they have in common.
 
         Picks up to 200 stored values at random, saves up to 32 KB of their
-        content in the file as a dictionary, and compresses new values with it
-        from now on, here and in every shelf opened later under this name. Use
-        recompress() to rewrite the values already stored.
+        content in the file as this shelf's dictionary, and compresses new
+        values with it from now on. Values already stored stay as they are
+        until they are stored again.
 
         Returns the share of space it saves compared with gzip, such as 0.52,
         measured on sampled values that were left out of the dictionary. If it
-        would save less than 5%, or there are fewer than 20 values, nothing
-        changes and the result is 0.0. Calling it again adds a dictionary only
-        if that makes values at least 5% smaller than the current one does.
+        would save less than 5%, there are fewer than 20 values, or the shelf
+        has a dictionary already, nothing changes and the result is 0.0.
 
         Saves at once, along with any earlier unflushed writes on this
         connection. sqlite-store 0.6.0 and earlier can't read the new values.
         """
-        self._check_compresses("build_dictionary")
+        self._check_writable()
+        if self._compresslevel == 0:
+            raise ValueError("build_dictionary() needs a shelf that compresses, and this one has compresslevel=0")
         self._load_dictionary()
         ids = [r[0] for r in self._conn.execute(  # the inner query reads only the index on names
             f"SELECT rowid FROM {self._sql_name} ORDER BY random() LIMIT 200")]
-        if len(ids) < 20:
+        if self._dictionary is not None or len(ids) < 20:
             return 0.0
-
-        def stored(rowids):
-            for rowid in rowids:
-                row = self._conn.execute(f"SELECT DATA FROM {self._sql_name} WHERE rowid = ?", [rowid]).fetchone()
-                if row is not None:  # another process may have deleted it since
-                    yield self._decompress(row[0])
-
-        split = len(ids) * 3 // 4
-        starts = [data[:8192] for data in stored(ids[:split])]
-        candidates = []
-        for length in (2048, 8192):  # how much of each value to use; neither is always best
-            zdict = b"".join(start[:length] for start in starts)[:_DICTIONARY_SIZE]
-            candidates.append((zdict, zlib.compressobj(self._compresslevel, zdict=zdict)))
-        plain = current = tested = 0
-        sizes = [0, 0]
-        for data in stored(ids[split:]):
-            plain += len(gzip.compress(data, self._compresslevel))
-            if self._compressor is not None:
-                current += len(self._compress(data))
-            for i, (_, start) in enumerate(candidates):
-                sizes[i] += len(_with_dictionary(data, start))
-            tested += len(data)
-            if tested > 16_000_000:
-                break  # enough to tell, and larger values would take long
-        if not plain:
+        # Read one at a time, as they may be large
+        values = (self._decompress(row[0]) for rowid in ids for row in self._conn.execute(
+            f"SELECT DATA FROM {self._sql_name} WHERE rowid = ?", [rowid]))
+        starts = [data[:4096] for data in itertools.islice(values, len(ids) * 3 // 4)]
+        dictionary = b"".join(starts)[:_DICTIONARY_SIZE]
+        compressor = zlib.compressobj(self._compresslevel, zdict=dictionary)
+        before = after = 0
+        for data in values:
+            before += len(gzip.compress(data, self._compresslevel))
+            after += len(_compress_from(compressor, data))
+        if after >= 0.95 * before:
             return 0.0
-        size = min(sizes)
-        if size > 0.95 * (current or plain):
-            return 1 - current / plain if current else 0.0
-        self._save_dictionary(candidates[sizes.index(size)][0])
-        return 1 - size / plain
-
-    def _save_dictionary(self, zdict: bytes):
-        """Add a dictionary to the file and commit, so it is there before any value needs it."""
-        conn = self._conn
-        self._conn_sh.flush()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            conn.execute(f"CREATE TABLE IF NOT EXISTS {_DICTIONARIES} (SEQ INTEGER PRIMARY KEY, ID INTEGER NOT NULL, "
-                         "SHELF TEXT NOT NULL, CREATED TEXT DEFAULT CURRENT_TIMESTAMP, DATA BLOB NOT NULL)")
-            while conn.execute(f"SELECT 1 FROM {_DICTIONARIES} WHERE ID = ? AND DATA != ?",
-                               [zlib.adler32(zdict), zdict]).fetchone():
-                zdict = zdict[1:]  # another dictionary has this checksum, and values are told apart by it
-            conn.execute(f"INSERT INTO {_DICTIONARIES} (ID, SHELF, DATA) VALUES (?,?,?)",
-                         [zlib.adler32(zdict), self.table_name, zdict])
-            conn.commit()
-        except BaseException:
-            if conn.in_transaction:
-                conn.rollback()
-            raise
+        self._write(f"CREATE TABLE IF NOT EXISTS {_DICTIONARIES} "
+                    "(SHELF TEXT PRIMARY KEY COLLATE NOCASE, DATA BLOB NOT NULL)")
+        # OR IGNORE: if another process has just added one, use that
+        self._write(f"INSERT OR IGNORE INTO {_DICTIONARIES} VALUES (?,?)", [self.table_name, dictionary])
+        self._conn_sh.flush()  # before any value needs it
         self._load_dictionary()
+        return 1 - after / before
 
     def __setitem__(self, key: str, value: V):
         self._write(f"INSERT INTO {self._sql_name} (NAME, DATA) VALUES (?,?)",
