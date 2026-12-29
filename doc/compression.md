@@ -1,6 +1,6 @@
 # Compression
 
-Every shelf value is pickled, then compressed with gzip. `conn.shelve(name, compresslevel=6)` sets how hard gzip works ([reference](reference.md#opening-shelves-and-tables)). For many small, similar values, a shared dictionary saves far more. Documents and tables aren't compressed, so that SQLite can query them.
+Every shelf value is pickled, then compressed with gzip, or [another format you choose](compress_lib.md). `conn.shelve(name, compresslevel=6)` sets how hard gzip works ([reference](reference.md#opening-shelves-and-tables)). For many small, similar values, a shared dictionary saves far more. Documents and tables aren't compressed, so that SQLite can query them.
 
 - [Share a dictionary](#share-a-dictionary)
 - [Convert the values already stored](#convert-the-values-already-stored)
@@ -27,7 +27,7 @@ with Connection("people.db") as conn:
     print(people["user-1000"]["name"])     # User 1000; reading is the same as ever
 ```
 
-**`build_dictionary()`** picks up to 200 stored values at random, saves a dictionary and returns the share of space it saves compared with gzip, such as `0.52`. It measures that on sampled values it left out of the dictionary.
+**`build_dictionary()`** picks up to 200 stored values at random, saves a dictionary and returns the share of space it saves compared with no dictionary, such as `0.52`. It measures that on sampled values it left out of the dictionary.
 
 | When | What happens |
 |---|---|
@@ -35,6 +35,7 @@ with Connection("people.db") as conn:
 | The shelf already has a dictionary | Nothing changes, and it returns `0.0`. A shelf has one dictionary for good, so build it once the shelf holds typical values. |
 | You open the shelf again | It finds the dictionary by itself. |
 | The shelf was opened with `compresslevel=0` | It raises `ValueError`. Such a shelf also stores values without using the dictionary. |
+| The shelf was opened with `compression` set to `"bz2"`, `"xz"`, `"lz4"` or `"brotli"` | It raises `ValueError`. gzip, zlib and zstd can use a dictionary. |
 | The shelf was opened with `mode="r"` | It raises `sqlite3.OperationalError`. Reading works. |
 
 ## Convert the values already stored
@@ -110,9 +111,10 @@ Small values take about 10 µs longer to read. Storing is usually slower, but no
 |---|---|
 | `1f 8b` | gzip, as today |
 | `BZ` | bz2, from early versions |
-| `78` | zlib with a dictionary, whose 4-byte checksum is at offset 2 |
+| `78` | zlib; with a dictionary, its 4-byte checksum is at offset 2 |
+| `ZD` | Zstandard with a dictionary, whose 4-byte checksum is at offset 2 |
 
-All three can sit in one shelf, so nothing has to be converted.
+These and the [other formats](compress_lib.md) can all sit in one shelf, so nothing has to be converted.
 
 **Storing the dictionaries.** The `_shelve_dictionaries` table has one row per shelf: its name (`SHELF`) and the dictionary (`DATA`). It is created with the first dictionary. If two processes build one for the same shelf at once, both use the one saved first.
 
@@ -122,6 +124,6 @@ All three can sit in one shelf, so nothing has to be converted.
 
 - **Add to a dictionary later:** values refer to it by position, so changing it would make the values already using it unreadable. One is usually full at 32 KB anyway, which is as far back as zlib can look.
 - **Build one automatically:** older programs would stop reading the file without anyone choosing that.
-- **Use Zstandard:** with a dictionary of the same size, it was a little better on some data (−58% against −55% for package records, −25% against −20% for HTML pages) and worse on other data (−72% against −75% for small records). It joined Python's standard library in 3.14, and this library supports 3.9.
+- **Train a dictionary with Zstandard's own tool:** joined samples came within about 5 points of it, and work without the package.
 - **Learn from values you supply:** it needs some stored in the shelf first.
 - **Compress several values together:** this could save more, but reading or changing one value would mean unpacking its neighbours.

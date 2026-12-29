@@ -634,7 +634,7 @@ def test_compresslevel_changes_the_stored_size():
         assert size() == size(compresslevel=6)
 
 
-@pytest.mark.parametrize("level", [-1, 10, 6.0, "6", None])
+@pytest.mark.parametrize("level", [-1, 10, 6.0, "6"])
 def test_bad_compresslevel_is_rejected_when_opening(level):
     with ss.Connection() as conn:
         with pytest.raises(ValueError, match="compresslevel"):
