@@ -4,6 +4,7 @@ import pickle
 import bz2
 import dataclasses
 import gzip
+import itertools
 import json
 import logging
 import re
@@ -33,6 +34,7 @@ class DictionaryNotFoundError(RuntimeError):
 
 # Where compression dictionaries are kept, at most one for each shelf: (SHELF, DATA)
 _DICTIONARIES = "_shelve_dictionaries"
+_DICTIONARY_SIZE = 32768 - 262  # the furthest back that zlib looks
 
 
 def _sql_literal(value) -> str:
@@ -369,10 +371,17 @@ class _Store:
         return self._conn_sh._write(sql, params, cursor)
 
 
+def _compress_from(start, data: bytes) -> bytes:
+    """Compress with a copy of a compressor that has a dictionary loaded; loading one is slow."""
+    c = start.copy()
+    return c.compress(data) + c.flush()
+
+
 class SqliteShelve(_Store, MutableMapping[str, V]):
     _default_table = "SHELVE"
     _data_type = "BLOB"
-    _dictionary: Optional[bytes] = None  # read from the file when a value first needs it
+    _dictionary: Optional[bytes] = None
+    _compressor: Any = None  # has the dictionary loaded, and is copied for each value
 
     def __init__(self, _conn_sh: "Connection", table_name: str = None, mode: str = "rw", compresslevel: int = 6):
         if not isinstance(compresslevel, int) or not 0 <= compresslevel <= 9:
@@ -387,6 +396,7 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
             self._write(
                 f"CREATE TABLE IF NOT EXISTS {self._sql_name} "
                 f"(NAME TEXT PRIMARY KEY ON CONFLICT REPLACE, DATA {self._data_type})")
+            self._load_dictionary()
 
     def __enter__(self):
         return self
@@ -409,7 +419,10 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
         return self.keys()
 
     def _encode(self, value):
-        return gzip.compress(pickle.dumps(value), self._compresslevel)
+        data = pickle.dumps(value)
+        if self._compressor is None:
+            return gzip.compress(data, self._compresslevel)
+        return _compress_from(self._compressor, data)
 
     def _decode(self, data):
         return pickle.loads(self._decompress(data))
@@ -440,6 +453,52 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
                 f"SELECT DATA FROM {_DICTIONARIES} WHERE SHELF = ?", [self.table_name]).fetchone()
             if row is not None:
                 self._dictionary = row[0]
+                if self._compresslevel > 0:
+                    self._compressor = zlib.compressobj(self._compresslevel, zdict=row[0])
+
+    def build_dictionary(self) -> float:
+        """Make small, similar values take less space, by sharing what they have in common.
+
+        Picks up to 200 stored values at random, saves up to 32 KB of their
+        content in the file as this shelf's dictionary, and compresses new
+        values with it from now on. Values already stored stay as they are
+        until they are stored again.
+
+        Returns the share of space it saves compared with gzip, such as 0.52,
+        measured on sampled values that were left out of the dictionary. If it
+        would save less than 5%, there are fewer than 20 values, or the shelf
+        has a dictionary already, nothing changes and the result is 0.0.
+
+        Saves at once, along with any earlier unflushed writes on this
+        connection. sqlite-store 0.6.0 and earlier can't read the new values.
+        """
+        self._check_writable()
+        if self._compresslevel == 0:
+            raise ValueError("build_dictionary() needs a shelf that compresses, and this one has compresslevel=0")
+        self._load_dictionary()
+        ids = [r[0] for r in self._conn.execute(  # the inner query reads only the index on names
+            f"SELECT rowid FROM {self._sql_name} ORDER BY random() LIMIT 200")]
+        if self._dictionary is not None or len(ids) < 20:
+            return 0.0
+        # Read one at a time, as they may be large
+        values = (self._decompress(row[0]) for rowid in ids for row in self._conn.execute(
+            f"SELECT DATA FROM {self._sql_name} WHERE rowid = ?", [rowid]))
+        starts = [data[:4096] for data in itertools.islice(values, len(ids) * 3 // 4)]
+        dictionary = b"".join(starts)[:_DICTIONARY_SIZE]
+        compressor = zlib.compressobj(self._compresslevel, zdict=dictionary)
+        before = after = 0
+        for data in values:
+            before += len(gzip.compress(data, self._compresslevel))
+            after += len(_compress_from(compressor, data))
+        if after >= 0.95 * before:
+            return 0.0
+        self._write(f"CREATE TABLE IF NOT EXISTS {_DICTIONARIES} "
+                    "(SHELF TEXT PRIMARY KEY COLLATE NOCASE, DATA BLOB NOT NULL)")
+        # OR IGNORE: if another process has just added one, use that
+        self._write(f"INSERT OR IGNORE INTO {_DICTIONARIES} VALUES (?,?)", [self.table_name, dictionary])
+        self._conn_sh.flush()  # before any value needs it
+        self._load_dictionary()
+        return 1 - after / before
 
     def __setitem__(self, key: str, value: V):
         self._write(f"INSERT INTO {self._sql_name} (NAME, DATA) VALUES (?,?)",
@@ -532,6 +591,10 @@ class JsonShelve(SqliteShelve[Any]):
     """
     _default_table = "DOCUMENTS"
     _data_type = "TEXT"
+
+    def build_dictionary(self) -> float:
+        """Not available: documents aren't compressed, so that SQLite can query them."""
+        raise TypeError("documents aren't compressed, so they can't use a compression dictionary")
 
     def _encode(self, value):
         # allow_nan=False: NaN and Infinity are not valid JSON, and SQLite rejects them

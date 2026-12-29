@@ -119,6 +119,24 @@ with Connection("store.db") as conn:  # open: one SQLite file, no suffixes added
 
 That's gzip level 6, the default. `conn.shelve("cache", compresslevel=9)` makes files a little smaller but writes slower, and `compresslevel=0` skips compression, for data like JPEGs. Any shelf can read values stored at any level.
 
+**Many small, similar values?** gzip compresses each one on its own, so it can't remove what they have in common. A shared dictionary can. Build one once the shelf has some values:
+
+```python
+from sqlite_shelve import Connection
+
+with Connection("store.db") as conn:
+    members = conn.shelve("members")
+    for i in range(1000):
+        members[f"user-{i}"] = {"name": f"User {i}", "email": f"user{i}@example.com", "active": i % 3 == 0}
+
+    members.build_dictionary()  # once per shelf; new values use it from now on
+
+    for key in list(members):   # optional: store the older values again, so they use it too
+        members[key] = members[key]
+```
+
+In tests, new values took about 74% less space for small records and about 50% less for short HTML pages, but only about 10% less for pages of 45 KB. Versions up to 0.6.0 can't read values stored this way. Run the loop while no other process is writing to the shelf. The file itself shrinks once you run SQLite's `VACUUM`. More in [compression.md](doc/compression.md).
+
 **Type hints.** Annotate a shelve with its value type, and type checkers such as mypy check what you store and read:
 
 ```python
@@ -319,7 +337,7 @@ How sqlite-store compares with Yelp's sqlite3dbm, Python's `dbm.sqlite3`, sqlite
 | Full dict API | ✅ | ✅ | ✅ (via `shelve`) | ✅ | ✅ |
 | Typed values (`SqliteShelve[MyType]`) | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Several tables in one file | ✅ | ❌ | ❌ | ✅ | ❌ |
-| Built-in compression | ✅ gzip | ❌ | ❌ | Do-it-yourself | ✅ (JSON + zlib option) |
+| Built-in compression | ✅ gzip, with [shared dictionaries](doc/compression.md) | ❌ | ❌ | Do-it-yourself | ✅ (JSON + zlib option) |
 | Choose per-write or batched commits | Batched only | Per-write only | Per-write only | ✅ either | Per-write, plus `transact()` |
 | Safe with several threads | ❌ (one connection per thread) | ❌ | ❌ | ✅ (one background writer thread) | ✅ |
 | Safe with several processes | ✅ Basic (WAL mode, configurable wait) | ❌ | Basic | Basic | ✅ (designed for it) |

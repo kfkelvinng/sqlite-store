@@ -1,37 +1,78 @@
-# Proposal: share a compression dictionary between values
+# Compression
 
-**Status: proposal, for [#49](https://github.com/kfkelvinng/sqlite-store/issues/49).** Nothing here is built. The numbers come from a throwaway prototype.
+Every shelf value is pickled, then compressed with gzip. `conn.shelve(name, compresslevel=6)` sets how hard gzip works ([reference](reference.md#opening-shelves-and-tables)). For many small, similar values, a shared dictionary saves far more. Documents and tables aren't compressed, so that SQLite can query them.
 
-A shelf compresses each value on its own, so a thousand similar records store the same field names a thousand times. zlib can start from a **dictionary**: up to 32 KB of typical content that values refer back to instead of repeating.
+- [Share a dictionary](#share-a-dictionary)
+- [Convert the values already stored](#convert-the-values-already-stored)
+- [Is it worth it?](#is-it-worth-it)
+- [Things to watch](#things-to-watch)
+- [How it works](#how-it-works)
+- [What it doesn't do](#what-it-doesnt-do)
 
-This proposes building one from the values already in a shelf and keeping it in the same file. It would be opt-in, one shelf at a time.
+## Share a dictionary
+
+gzip compresses each value on its own, so a thousand similar records store the same field names a thousand times. A **dictionary** is up to 32 KB of typical content that values refer back to instead of repeating. It is built from values already in the shelf and kept in the same file:
+
+```python
+from sqlite_shelve import Connection
+
+with Connection("people.db") as conn:
+    people = conn.shelve("people")
+    for i in range(1000):
+        people[f"user-{i}"] = {"name": f"User {i}", "email": f"user{i}@example.com", "active": i % 3 == 0}
+
+    saving = people.build_dictionary()     # new values use it from now on
+    print(saving)                          # such as 0.75: they take a quarter of the space
+    people["user-1000"] = {"name": "User 1000", "email": "user1000@example.com", "active": True}
+    print(people["user-1000"]["name"])     # User 1000; reading is the same as ever
+```
+
+**`build_dictionary()`** picks up to 200 stored values at random, saves a dictionary and returns the share of space it saves compared with gzip, such as `0.52`. It measures that on sampled values it left out of the dictionary.
+
+| When | What happens |
+|---|---|
+| It would save less than 5%, or the shelf has fewer than 20 values | Nothing changes, and it returns `0.0`. |
+| The shelf already has a dictionary | Nothing changes, and it returns `0.0`. A shelf has one dictionary for good, so build it once the shelf holds typical values. |
+| You open the shelf again | It finds the dictionary by itself. |
+| The shelf was opened with `compresslevel=0` | It raises `ValueError`. Such a shelf also stores values without using the dictionary. |
+| The shelf was opened with `mode="r"` | It raises `sqlite3.OperationalError`. Reading works. |
+
+## Convert the values already stored
+
+A dictionary only affects values stored from then on. To convert the older ones, store them again:
+
+```python
+import sqlite3
+from sqlite_shelve import Connection
+
+with Connection("people.db") as conn:
+    people = conn.shelve("people")
+    for key in list(people):
+        people[key] = people[key]
+
+# The file keeps its size, and reuses the space, until SQLite's VACUUM. Close other connections first.
+db = sqlite3.connect("people.db")
+db.execute("VACUUM")
+db.close()
+```
+
+Do this while no other process is writing to the shelf: the loop could overwrite a change made between its read and its write. It also unpickles every value.
 
 ## Is it worth it?
 
-**Yes for many small, similar values. Not for large or unrelated ones.** Size of the whole database file, after `VACUUM` and including the dictionary:
+**Yes for many small, similar values. Not for large or unrelated ones.** Size of the whole database file, with every value using the dictionary, after `VACUUM` and including the dictionary itself:
 
-| Values | Count | Typical size, pickled | Today | With a dictionary | Change |
+| Values | Count | Typical size, pickled | gzip | With a dictionary | Change |
 |---|---|---|---|---|---|
-| Small records (made up) | 5,000 | 180 B | 1,116 KB | **396 KB** | **−65%** |
-| HTML, one function per page | 2,982 | 420 B | 1,168 KB | **584 KB** | **−50%** |
-| Package records | 364 | 740 B | 224 KB | **140 KB** | **−38%** |
-| HTML, one module per page | 462 | 26 KB | 2,552 KB | 2,308 KB | −10% |
-| Python source files | 595 | 11 KB | 3,252 KB | 3,068 KB | −6% |
-| Lists of random floats | 1,000 | 1.2 KB | 1,360 KB | 1,352 KB | −1% |
+| Small records (made up) | 3,000 | 130 B | 528 KB | **216 KB** | **−59%** |
+| Package records | 364 | 1 KB | 252 KB | **144 KB** | **−43%** |
+| HTML, one function per page | 1,541 | 275 B | 456 KB | **292 KB** | **−36%** |
+| HTML, one module per page | 83 | 45 KB | 720 KB | 668 KB | −7% |
+| Python source files | 400 | 7.5 KB | 1,704 KB | 1,584 KB | −7% |
 
-The HTML is Python's own documentation, generated by `pydoc`, and the package records are conda's. Measured with Python 3.11, zlib 1.3.1 and SQLite 3.45 on Windows.
+The HTML is Python's own documentation, generated by `pydoc`, and the package records are conda's. Results vary by a few percent, because the samples are random. Measured with Python 3.11 and zlib 1.3.1 on Windows.
 
-**What matters is the size of each value.** A dictionary saves a few hundred bytes per value however large it is. For the module pages, using 2 KB from each sample:
-
-| Page size | gzip | With a dictionary | Saved |
-|---|---|---|---|
-| 1–2 KB | 609 B | 124 B | 80% |
-| 2–5 KB | 1,021 B | 526 B | 48% |
-| 5–20 KB | 2,350 B | 1,754 B | 25% |
-| 20–50 KB | 4,425 B | 3,739 B | 16% |
-| over 50 KB | 11,994 B | 11,293 B | 6% |
-
-At those savings, a 32 KB dictionary pays for itself after roughly 50 to 200 values.
+**What matters is the size of each value.** A dictionary saves a few hundred bytes per value however large it is, so it pays for its own 32 KB after roughly 50 to 200 values.
 
 ### Speed
 
@@ -46,80 +87,41 @@ Microseconds per value, for compressing and decompressing only:
 
 Small values take about 10 µs longer to read. Storing is usually slower, but not always.
 
-## What it would look like
+## Things to watch
 
-```python
-with Connection("crawl.db") as conn:
-    pages = conn.shelve("pages")
-    # ... after storing a few hundred values ...
-    pages.build_dictionary()  # new values use it from now on
-    pages.recompress()        # optional: rewrite the values already stored
-```
+- **Losing a dictionary loses the values that use it.** So dictionaries are never changed or deleted, not even by `clear()`. They are in a table called `_shelve_dictionaries`; leave it alone.
+- **Renaming the shelf's table, or copying only that table to another file, leaves the dictionary behind.** Reading a value then raises `DictionaryNotFoundError`. Copy the whole file, or go through Python with `other.update(people)`.
+- **sqlite-store 0.6.0 and earlier can't read the new values.** They raise `OSError: Invalid data stream`. Values stored with gzip in the same shelf still read normally. Update every program that uses the file before building a dictionary.
+- **Shelves already open elsewhere** can read the new values straight away, but keep writing gzip until they read one or are opened again.
+- **`build_dictionary()` saves at once,** along with any earlier unflushed writes on the connection, so that no value can depend on a dictionary that isn't in the file.
+- **A dictionary can go out of date** as values change, and then it saves less. A shelf can't replace it, because older values still need it. To start again, copy the values to a shelf with a new name and build one there.
+- **It contains real data.** Deleting a value doesn't remove its text from a dictionary built from it. If you have to be able to erase personal data, don't build a dictionary from it.
 
-- **`build_dictionary()`** samples the stored values, saves a dictionary in the file and returns the saving it measured on values it didn't sample, such as `0.52`. If that is under 5%, it saves nothing and returns `0.0`.
-- **`recompress()`** rewrites older values. It took under a second for each shelf above. The file only shrinks after `VACUUM`.
-- **Nothing else changes.** The next `conn.shelve("pages")` finds the dictionary by itself. Reading needs no option.
+## How it works
 
-## How it would work
-
-**Choosing the content.** Joining sample values together is enough:
-
-| Dictionary | Package records | Short HTML pages | Small records | HTML pages | Source files |
-|---|---|---|---|---|---|
-| Whole samples, joined | **−55%** | −56% | **−75%** | −20% | −4% |
-| Most common pieces, picked by our own code | −53% | **−57%** | −74% | **−23%** | **−9%** |
-| Picked by Zstandard's trainer, used with zlib | −55% | **−57%** | **−75%** | −22% | −8% |
-
-These compare compressed values that weren't sampled, without SQLite's own overhead. Picking pieces needs more code and took up to 6 seconds, for a few percent on large values.
+**Choosing the content.** Joining sample values together is enough. Picking out their most common pieces, with our own code or with Zstandard's trainer, took more code and saved at most about 5 points more.
 
 - **Sample 200 values at random:** 150 to build from and 50 to test on. Going from 50 samples to 100 gained less than 1 point in every test.
-- **Take only the start of each one,** so one large value can't fill the dictionary. The best length varied, so it would try 2 KB and 8 KB and keep the better one.
+- **Take only the first 4 KB of each one,** so one large value can't fill the dictionary. For each kind of value above, that came within about 2 points of the best length from 1 to 8 KB.
 
-**Marking the values.** The zlib format already has a place for this. A value stored with a dictionary carries the dictionary's checksum in its first 6 bytes, so each value says which one it needs:
+**Marking the values.** The zlib format already has a place for this. A value stored with a dictionary carries the dictionary's checksum in its first 6 bytes, so a wrong dictionary is noticed instead of returning wrong data:
 
 | First bytes | Format |
 |---|---|
 | `1f 8b` | gzip, as today |
 | `BZ` | bz2, from early versions |
-| `78` | zlib with a dictionary, named by the 4-byte checksum at offset 2 |
+| `78` | zlib with a dictionary, whose 4-byte checksum is at offset 2 |
 
-All three can sit in one shelf, so there is no conversion step.
+All three can sit in one shelf, so nothing has to be converted.
 
-**Storing the dictionaries.** One new table, `_shelve_dictionaries`, holds the checksum, the shelf's name, the date and the content. It is created by the first `build_dictionary()`. The name can't begin with `sqlite_`, because SQLite reserves that.
+**Storing the dictionaries.** The `_shelve_dictionaries` table has one row per shelf: its name (`SHELF`) and the dictionary (`DATA`). It is created with the first dictionary. If two processes build one for the same shelf at once, both use the one saved first.
 
-**Keeping it fast.** Loading a dictionary into a new compressor for every value adds roughly 90 to 260 µs for small values. The shelf would load it once and copy that compressor for each value.
+**Keeping it fast.** Loading a dictionary into a new compressor for every value adds roughly 90 to 260 µs for small values. The shelf loads it once and copies that compressor for each value.
 
-## Things to watch
+## What it doesn't do
 
-- **Losing a dictionary loses the values that use it.** This is the main risk. So dictionaries are never changed, replaced or deleted, including by `clear()`. Building a new one adds a row of up to 32 KB, and older values keep using the old one.
-- **Copying only the shelf's table to another file leaves the dictionary behind.** Copy the whole file, or go through Python with `other.update(pages)`. Reading a value without its dictionary should raise an error that names what's missing.
-- **The dictionary must be saved before any value uses it.** If a rollback removed it, values written later from memory would be unreadable. So `build_dictionary()` commits at once, along with any earlier unflushed writes, as `acquire()` does.
-- **Older versions can't read the new values.** In 0.5.0 they raise `OSError: Invalid data stream`, while gzip values in the same shelf still read normally. Update every program that uses the file before building a dictionary.
-- **Shelves already open elsewhere** can read the new values straight away, but keep writing gzip until they are reopened.
-- **`recompress()` must hold the write lock** while it reads and rewrites, or it could undo another process's update. Working in batches would keep each wait short.
-- **A dictionary can go out of date** as values change. It didn't make any tested value larger than gzip would, even when built from a completely different kind of data. The cost is a missed saving, fixed by building another.
-- **It contains real data.** Deleting a value doesn't remove its text from a dictionary built from it. The docs should say so clearly, for anyone who has to erase personal data.
-
-## Left out
-
-- **Documents and tables:** they aren't compressed, so that SQLite can query them.
-- **Building one automatically:** older programs would stop reading the file without anyone choosing that.
-- **Zstandard:** with a dictionary of the same size, it was a little better on some data (−58% against −55% for package records, −25% against −20% for HTML pages) and worse on other data (−72% against −75% for small records). It joined Python's standard library in 3.14, and this library supports 3.9.
-- **Compressing several values together:** this could save more, but reading or changing one value would mean unpacking its neighbours.
-
-## Decisions to make
-
-| Question | Suggestion | Alternative |
-|---|---|---|
-| Build it now? | Yes, if you keep thousands of small, similar values. For pages of 20 KB or more, 10% may not justify a new format. | Close the issue and keep this page as the record |
-| How is it turned on? | A method, `build_dictionary()`, because it needs values to learn from | An option, `conn.shelve("pages", dictionary=True)`, that builds one after the first few hundred values |
-| Can you supply your own samples? | Not at first | `build_dictionary(samples)`, for a new, empty shelf |
-| With `compresslevel=0`? | Raise `ValueError`, since nothing is compressed | Ignore the dictionary for that shelf |
-
-## Plan
-
-One PR each, with tests and docs, and usage examples in the README:
-
-1. Read values that use a dictionary. Releasing this first lets programs update before any file needs it.
-2. `build_dictionary()` and writing with it.
-3. `recompress()`.
+- **Add to a dictionary later:** values refer to it by position, so changing it would make the values already using it unreadable. One is usually full at 32 KB anyway, which is as far back as zlib can look.
+- **Build one automatically:** older programs would stop reading the file without anyone choosing that.
+- **Use Zstandard:** with a dictionary of the same size, it was a little better on some data (−58% against −55% for package records, −25% against −20% for HTML pages) and worse on other data (−72% against −75% for small records). It joined Python's standard library in 3.14, and this library supports 3.9.
+- **Learn from values you supply:** it needs some stored in the shelf first.
+- **Compress several values together:** this could save more, but reading or changing one value would mean unpacking its neighbours.
