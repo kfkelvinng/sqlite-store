@@ -4,6 +4,7 @@
 - [Connection options](#connection-options)
 - [Opening shelves and tables](#opening-shelves-and-tables)
 - [Errors to expect](#errors-to-expect)
+- [Threads](#threads)
 - [Limitations](#limitations)
 
 The operations of each store are in [json.md](json.md) and [table.md](table.md). A shelf has the same methods as a dict, plus [`acquire()`](acquire.md) and [`build_dictionary()`](compression.md).
@@ -62,6 +63,58 @@ Each method takes a name and an optional `mode`, and creates the table if it isn
 | Storing a value that isn't JSON in a document shelve, or isn't a plain value in a table | `TypeError`; for `NaN` and `Infinity` in a document, `ValueError` |
 | Needing SQLite's JSON functions when it has none (`sql_json=True`, or a document shelve's `create_index()` or `field()`) | `JsonUnavailableError` |
 
+## Threads
+
+**Give each thread its own `Connection`.** Then any number of threads can use the same file:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+from sqlite_shelve import Connection
+
+def save(url):
+    html = f"<h1>{url}</h1>"                # download it here, before opening the connection
+    with Connection("pages.db") as conn:    # this thread's own connection
+        conn.shelve("pages")[url] = html    # saved when the block ends
+
+with ThreadPoolExecutor(8) as pool:
+    list(pool.map(save, [f"/{i}" for i in range(100)]))
+```
+
+- **Save soon after writing.** A connection holds SQLite's write lock from its first write until `flush()`, and the others wait up to `timeout` seconds for it.
+- **For many small writes, keep the connection open** instead of opening one each time. Opening, storing and closing took about 10 ms on one Windows PC.
+- **Threads speed up large values,** because Python lets several threads compress at once. Storing 60 texts of 294 KB, each saved by itself, took 1.04 s with one thread and 0.43 s with four.
+
+**Or let one thread do all the storing.** This also works for an in-memory database, which belongs to one connection:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+from sqlite_shelve import Connection
+
+def download(url):
+    return f"<h1>{url}</h1>"
+
+urls = [f"/{i}" for i in range(100)]
+with Connection() as conn, ThreadPoolExecutor(8) as pool:
+    pages = conn.shelve("pages")
+    for url, html in zip(urls, pool.map(download, urls)):  # downloads run in the pool
+        pages[url] = html                                  # only this thread uses conn
+```
+
+In an asyncio program, [`AsyncConnection`](asyncio.md) does this for you.
+
+### What goes wrong when threads share a connection
+
+Python allows it, because a `Connection` is opened with `check_same_thread=False` so that it can be handed from one thread to another. But it has no lock for use by several at once. SQLite does each statement safely; the trouble is in operations that take several, when another thread gets in between. With 8 threads on one connection, in 0.8.1:
+
+| What the threads do | Result |
+|---|---|
+| `append()` rows with new columns | Up to 180 of 480 rows missing, with errors such as `duplicate column name` and `another row available` |
+| `update()` | Up to 4,992 of 8,000 values missing, with errors such as `bad parameter or other API misuse` |
+
+- **It can seem fine for a while.** Two of the six `append()` runs lost nothing.
+- **Values can be lost with no error.** All the threads share one transaction. Deleting something that isn't there rolls back to release the write lock, which also discards a value that another thread has just stored.
+- **`shelf["n"] += 1` can lose counts,** because it is a read and then a write. Separate connections don't prevent that either: use [`acquire()`](acquire.md) to claim work, or let one thread do the counting.
+
 ## Limitations
 
 - **Writes are saved in batches.** Nothing is on disk until `flush()` (or `acquire()`, which saves at once), so a crash loses the writes since the last one. There's no per-write commit option.
@@ -69,7 +122,7 @@ Each method takes a name and an optional `mode`, and creates the table if it isn
 - **No `writeback`.** Change a value, then assign it back, as in the [shelve example](../README.md#shelf-coming-from-pythons-shelve).
 - **One machine only.** Processes can share a file only on the same machine, because WAL mode needs memory they all share. On a network drive, pass `wal=False`, and don't let several processes use the file at once: SQLite's file locking is unreliable on many network file systems.
 - **Extra files while open.** A file database gets `-wal` and `-shm` files next to it, which SQLite removes when the last connection closes. To back up or copy a store, close every connection first, or copy all three files together. More in [WAL.md](WAL.md).
-- **One connection per thread.** Using a file from several threads is safe when each opens its own `Connection`. One `Connection` has no locking of its own, so don't use it from several threads at once: writes can fail or be lost. An in-memory database belongs to one connection, so threads can't share it this way.
+- **One connection per thread.** Using a file from several threads is safe when each opens its own `Connection`. Don't use one from several threads at once: writes can fail or be lost. See [Threads](#threads).
 - **Calls block.** In an asyncio program, use [`AsyncConnection`](asyncio.md), which keeps them off the event loop.
 - **Not a cache manager.** There's no expiry, size limit or eviction; [diskcache](https://github.com/grantjenks/python-diskcache) has those.
 - **Tables hold plain values:** `int`, `float`, `str`, `bytes`, `bool` and `None`. Put other objects in a shelve.
