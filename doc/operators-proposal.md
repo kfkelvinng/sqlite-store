@@ -1,17 +1,20 @@
 # Proposal: more Pythonic joins and other SQL operators
 
-**Status: proposal, not built.** For [#71](https://github.com/kfkelvinng/sqlite-store/issues/71). It builds on the joins described in [table.md](table.md#joins).
+**Status: partly built, the rest undecided.** For [#71](https://github.com/kfkelvinng/sqlite-store/issues/71). Updated for 0.9.0.
+
+- **Built:** `@` for joins, in 0.9.0 ([#81](https://github.com/kfkelvinng/sqlite-store/pull/81)), and an error for another table's columns, in 0.8.2 ([#79](https://github.com/kfkelvinng/sqlite-store/pull/79)). See [table.md](table.md#joins) for how joins work now.
+- **Undecided:** everything else on this page, such as subqueries, text matching and `group_by()`. None of it is built, and the way to write it needs more thought.
 
 | Idea in #71 | Verdict | Write instead |
 |---|---|---|
-| `orders[orders.user == users.uid]` | ❌ Unclear what it returns. Today it's worse: [it gives wrong results silently](#a-problem-to-fix-first) | `(orders @ users)[...]` |
-| `(orders @ users)[orders.user == users.uid]` | ✅ Works well, with one safeguard | – |
+| `orders[orders.user == users.uid]` | ❌ Unclear what it returns. Raises an error [since 0.8.2](#fixed-another-tables-columns) | `(orders @ users)[...]` |
+| `(orders @ users)[orders.user == users.uid]` | ✅ **Built in 0.9.0** | – |
 | `... \| (users.uid == None)` for a left join | ❌ Already means something else | `join(..., how="left")`, as now |
 | `users.uid is None` | ❌ Python doesn't let a library change `is` | `users.uid == None` |
 | `orders.user in users[...].uid` | ❌ Python turns the result of `in` into `True` or `False` | `orders.user.isin(users[...].uid)` |
 | `users.name.like("A*")` | ✅ But `*` belongs to `GLOB`; `LIKE` uses `%` | `glob("A*")` or `startswith("A")` |
 
-With the recommended parts, a program would look like this:
+With the recommended parts, a program would look like this. Only the join works today:
 
 ```python
 from sqlite_shelve import Connection
@@ -21,19 +24,19 @@ with Connection() as conn:
     users.extend([{"uid": "u1", "name": "Ann", "city": "HK"}, {"uid": "u2", "name": "Bob", "city": "LDN"}])
     orders.extend([{"user": "u1", "total": 30}, {"user": "u2", "total": 80}, {"user": "u1", "total": 7}])
 
-    # join
+    # join: works since 0.9.0
     sales = (orders @ users)[orders.user == users.uid]
     print([(order["total"], user["name"]) for order, user in sales])  # [(30, 'Ann'), (80, 'Bob'), (7, 'Ann')]
 
-    # subquery
+    # subquery: proposed
     from_a = orders[orders.user.isin(users[users.name.startswith("A")].uid)]
     print([order["total"] for order in from_a])  # [30, 7]
 
-    # totals for each group
+    # totals for each group: proposed
     print(list(sales.group_by(users.city).select(users.city, orders.total.sum())))  # [('HK', 37), ('LDN', 80)]
 ```
 
-- [A problem to fix first](#a-problem-to-fix-first)
+- [Fixed: another table's columns](#fixed-another-tables-columns)
 - [Joins](#joins)
 - [Left joins](#left-joins)
 - [Subqueries](#subqueries)
@@ -42,17 +45,17 @@ with Connection() as conn:
 - [Decisions to make](#decisions-to-make)
 - [Plan](#plan)
 
-## A problem to fix first
+## Fixed: another table's columns
 
-`orders[...]` ignores which table a column belongs to, and looks up its name in `orders`. A column that `orders` doesn't have counts as missing. So in 0.8.1:
+Writing this proposal turned up a bug. Up to 0.8.1, `orders[...]` ignored which table a column belongs to, and looked up its name in `orders`. A column that `orders` doesn't have counted as missing:
 
-| Code | What happens |
+| Code | Up to 0.8.1 |
 |---|---|
 | `orders[orders.user == users.uid]` | No rows and no error, whatever the data |
 | `orders[users.uid == None]` | **Every** row |
-| `del orders[users.uid == None]` | **Deletes every row** |
+| `del orders[users.uid == None]` | **Deleted every row** |
 
-These should raise `ValueError` and suggest the join. This is worth doing whatever happens to the rest. A column from another object for the *same* table, such as a second `conn.table("orders")`, should keep working.
+Since 0.8.2 all three raise `ValueError` and suggest `join()`. A column from another object for the *same* table, such as a second `conn.table("orders")`, still works.
 
 ## Joins
 
@@ -69,17 +72,19 @@ These should raise `ValueError` and suggest the join. This is worth doing whatev
 
 ### `(orders @ users)[orders.user == users.uid]`
 
+**Built in 0.9.0.** These were the reasons:
+
 - **For:**
   - `@` shows that the result is pairs, and in which order.
   - It extends to more tables, `(a @ b @ c)[...]`, and to shelves and documents, `(hits @ pages)[hits.url == pages.key]`.
-  - It's a small addition: it builds the same `Join` as `join()`, so `len()`, `select()`, `.sql` and `explain()` all work.
+  - It was a small addition: it builds the same `Join` as `join()`, so `len()`, `select()`, `.sql` and `explain()` all work.
 - **Against:**
   - `@` means matrix multiplication in NumPy, so readers have to learn it. `*` would suit "every combination" better, but looks like arithmetic.
   - It's a second way to do what `join()` does.
-  - The brackets are needed: `orders @ users[...]` filters `users` first.
+  - The brackets around `orders @ users` are needed: `orders @ users[...]` filters `users` first.
   - **Without a condition it means every combination.** 100,000 orders and 10,000 users would give a billion pairs.
 
-**Recommended, with a safeguard:** using it raises `TypeError` until the condition mentions every table added with `@`. That catches a forgotten condition, though not every bad one: `(orders @ users)[users.city == "HK"]` mentions `users` but doesn't match it with `orders`. `join()` stays, for left joins and for anyone who finds it clearer.
+**So it has a safeguard:** using it raises `TypeError` until the condition mentions every table added with `@`. That catches a forgotten condition, though not every bad one: `(orders @ users)[users.city == "HK"]` mentions `users` but doesn't match it with `orders`. `join()` stays, for left joins and for anyone who finds it clearer.
 
 ## Left joins
 
@@ -99,7 +104,7 @@ The library could recognise this pattern and run a left join instead. Then addin
 | Other spellings | For | Against |
 |---|---|---|
 | `orders.join(users, on, how="left")` | Exists, clear, and the same word as in pandas | Longer |
-| `(orders @ users.optional())[on]` | Short | Unclear whether a second condition is part of the match or a filter, which matters in a left join |
+| `(orders @ users.optional())[on]` | Short, and matches `@` | Unclear whether a second condition is part of the match or a filter, which matters in a left join |
 | `orders.left_join(users, on)` | Clear | Another name for something that exists |
 
 **Recommended: keep `how="left"`.** A left join needs to know which conditions are for matching and which filter the result. `join(on)[filter]` keeps them apart. To find rows with *no* match, a subquery is shorter: `orders[~orders.user.isin(users.uid)]`.
@@ -107,6 +112,8 @@ The library could recognise this pattern and run a left join instead. Then addin
 ## Subqueries
 
 **`in` can't work.** Python converts the result of `x in y` to `True` or `False`, so there is no query left to run. Today it raises an unhelpful `TypeError`, or gives `False` if the selection is empty. It should always raise one that suggests `isin()`.
+
+There is a trick: `__contains__` could remember the query, return `True`, and leave `orders[...]` to pick it up. But `not in` would look the same as `in`, and combining it with `&` or `|` could give wrong results without an error. **Not recommended.** pandas has `isin()` and SQLAlchemy has `in_()` because `in` can't do this.
 
 **Recommended: let `isin()` take a column of a selection or table.** It takes only a list of values today.
 
@@ -166,31 +173,37 @@ orders[orders.user.isin(users[users.city == "HK"].uid)].flag = 1   # and update 
 
 ## Speed
 
-100,000 orders and 10,000 users, on Python 3.11 with the prototype. The last column is a loop or a second query in Python.
+100,000 orders and 10,000 users, on Python 3.11. Measured with a prototype, before 0.9.0. The last column is a loop or a second query in Python.
 
 | Query | No index | With indexes | Without the new feature |
 |---|---|---|---|
-| Join with `@`, one city | 144 ms | 6.4 ms | `join()`: 141 ms, and 6.7 ms with indexes |
+| Join with `@`, one city (built) | 144 ms | 6.4 ms | `join()`: 141 ms, and 6.7 ms with indexes |
 | Subquery, one city (4,948 orders) | 61 ms | 15 ms | Two queries: 58 ms, and 16 ms with indexes |
 | Total for each user | 97 ms | 74 ms | Python loop: 260 ms |
 
 So `@` and subqueries are about convenience. In this test they were about as fast as what you can write today. `group_by()` was about 3 times faster.
 
-The prototype covers `@`, `isin()` with a subquery, `glob()`, `like()`, `startswith()`, `group_by()` and the error for another table's columns. It ran on Python 3.9 and 3.11 on one Windows PC. On 3.11, 126 of the 127 existing table and join tests pass. The other one expects `TypeError` when a shelf's key is used on a table alone, where the prototype raises `ValueError`; the real version should keep `TypeError`. The rest of the operators above haven't been tried.
+The prototype covered `@`, `isin()` with a subquery, `glob()`, `like()`, `startswith()` and `group_by()`. It ran on Python 3.9 and 3.11 on one Windows PC. The rest of the operators above haven't been tried.haven't been tried.
 
 ## Decisions to make
 
-1. **Is `@` worth having next to `join()`?** Recommended: yes. It's short and adds little code, but it isn't faster and does nothing that `join()` can't.
-2. **Should `(orders @ users)` with no condition raise an error?** Recommended: yes. Every combination is rarely what someone wants.
-3. **Is `isin()` fine instead of `in`?** There's no way to make `in` work, so the choice is between `isin()` and a new name.
-4. **`group_by().select()`, or a dict such as `{"HK": 37}`?** Recommended: `select()`, which allows several columns and matches joins.
+Decided: `@` is worth having next to `join()`, and it needs a condition.
+
+Still open:
+
+1. **How should a subquery be written?** There's no safe way to make `in` work. Recommended: `isin()` with a column of a selection. The new part to be comfortable with is that `users[...].uid` means a column to use in a query, not the values.
+2. **`group_by().select()`, or a dict such as `{"HK": 37}`?** Recommended: `select()`, which allows several columns and matches joins.
+3. **Which of the smaller operators are worth it?** Each is one more thing to learn and to keep working.
 
 ## Plan
 
-One PR each, with tests, docs and usage examples in the README, most useful first:
+Done:
 
-1. An error for columns of another table, and a helpful one for `in`.
-2. `isin()` with a subquery, `glob()`, `startswith()` and `like()`.
-3. `group_by()`, with conditions on groups.
-4. `@`.
-5. `order_by()` and `limit()` on joins, then the smaller items: `concat()`, `fillna()`, `unique()`, slices and `desc()`.
+- An error for columns of another table (0.8.2).
+- `@` (0.9.0).
+
+If the rest goes ahead, one PR each, with tests, docs and usage examples in the README, most useful first:
+
+1. `isin()` with a subquery, a helpful error for `in`, and `glob()`, `startswith()` and `like()`.
+2. `group_by()`, with conditions on groups.
+3. `order_by()` and `limit()` on joins, then the smaller items: `concat()`, `fillna()`, `unique()`, slices and `desc()`.
