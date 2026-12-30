@@ -27,7 +27,7 @@ sqlite-store is the only library here that combines **typed shelves, built-in co
 | Pluggable serializer (JSON etc., not just pickle) | Partial (`documents()` stores JSON; shelves always use pickle) | ❌ | ❌ | ✅ | ✅ |
 | Open modes `r` / `w` / `c` / `n` | Partial (`rw` or read-only) | ✅ | ✅ | ✅ | n/a |
 | Choose per-write or batched commits | Batched only | Per-write only | Per-write only | ✅ either | Per-write, plus `transact()` |
-| Safe with several threads | ✅ With one connection per thread | ❌ | ❌ | ✅ (one background writer thread) | ✅ |
+| Safe with several threads | ✅ With one connection per thread | ❌ | ✅ With one connection per thread | ✅ (one background writer thread) | ✅ |
 | Safe with several processes | ✅ Basic (WAL mode, configurable wait) | ❌ | Basic | Basic | ✅ (designed for it) |
 | Atomic insert-if-absent | ✅ `acquire()` | ❌ | ❌ | ❌ | ✅ `add()` |
 | Atomic counters (`incr` / `decr`) | ❌ | ❌ | ❌ | ❌ | ✅ |
