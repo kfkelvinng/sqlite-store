@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
         # setup-python has no Python 3.9 (end of life) for Ubuntu 26.04, so test it on 24.04
         exclude:
           - os: ubuntu-latest
@@ -30,8 +30,8 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install pytest
-        run: python -m pip install pytest
+      - name: Install pytest and the optional compressors
+        run: python -m pip install pytest "backports.zstd; python_version < '3.14'" lz4 brotli
 
       - name: Run tests
         run: python -m pytest -v

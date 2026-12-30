@@ -1,17 +1,16 @@
-__version__ = "0.6.0"
+__version__ = "0.8.1"
 
 import pickle
-import bz2
 import dataclasses
-import gzip
 import itertools
 import json
 import logging
 import re
 import time
-import zlib
 
 import sqlite3
+
+from ._codecs import CODECS, checksum, decompress
 
 
 logger = logging.getLogger("sqlite_shelve")
@@ -314,19 +313,26 @@ class Connection:
         if found is None:
             raise TableNotFoundError(f"no table {name!r} in this database, and mode={mode!r} can't create it")
 
-    def shelve(self, shelve_name: str = None, mode="rw", compresslevel: int = 6) -> "SqliteShelve":
+    def shelve(self, shelve_name: str = None, mode="rw", compresslevel: int = None,
+               compression: str = "gzip") -> "SqliteShelve":
         """A dict of pickled, compressed values.
 
         mode="r" opens an existing shelf read-only: a missing one raises
         TableNotFoundError, and writes raise sqlite3.OperationalError.
         documents() and table() take the same modes.
 
-        compresslevel: how hard gzip works on values this shelf stores, from 1
-            (fastest) to 9 (smallest). 0 doesn't compress, for data that is
-            compressed already. It isn't saved: any shelf reads every level.
+        compression: the format for values this shelf stores: "gzip", "zlib",
+            "bz2" or "xz", or with another package installed, "zstd", "lz4" or
+            "brotli". doc/compress_lib.md says which to choose.
+        compresslevel: how hard it works. For gzip, from 1 (fastest) to 9
+            (smallest), normally 6; the others have their own ranges. With gzip
+            and zlib, 0 doesn't compress, for data that is compressed already.
+
+        Neither is saved in the file: any shelf reads every format and level.
         """
         self._require_table(shelve_name, SqliteShelve._default_table, mode)
-        return SqliteShelve(self, table_name=shelve_name, mode=mode, compresslevel=compresslevel)
+        return SqliteShelve(self, table_name=shelve_name, mode=mode, compresslevel=compresslevel,
+                            compression=compression)
 
     def documents(self, shelve_name: str = None, mode="rw") -> "JsonShelve":
         """A shelve whose values are stored as JSON text and can be queried with find()."""
@@ -371,23 +377,31 @@ class _Store:
         return self._conn_sh._write(sql, params, cursor)
 
 
-def _compress_from(start, data: bytes) -> bytes:
-    """Compress with a copy of a compressor that has a dictionary loaded; loading one is slow."""
-    c = start.copy()
-    return c.compress(data) + c.flush()
+# Replacing a value updates its row, so it keeps its place, as in a dict. A plain
+# INSERT, all that SQLite before 3.24 has, moves it to the end instead, where a
+# loop over the shelf's items() reaches it again.
+_KEEP_PLACE = (" ON CONFLICT(NAME) DO UPDATE SET DATA = excluded.DATA"
+               if sqlite3.sqlite_version_info >= (3, 24) else "")
 
 
 class SqliteShelve(_Store, MutableMapping[str, V]):
     _default_table = "SHELVE"
     _data_type = "BLOB"
     _dictionary: Optional[bytes] = None
-    _compressor: Any = None  # has the dictionary loaded, and is copied for each value
 
-    def __init__(self, _conn_sh: "Connection", table_name: str = None, mode: str = "rw", compresslevel: int = 6):
-        if not isinstance(compresslevel, int) or not 0 <= compresslevel <= 9:
-            raise ValueError(f"compresslevel must be a whole number from 0 to 9, not {compresslevel!r}")
+    def __init__(self, _conn_sh: "Connection", table_name: str = None, mode: str = "rw",
+                 compresslevel: int = None, compression: str = "gzip"):
+        if compression not in CODECS:
+            raise ValueError(f"compression must be one of {', '.join(map(repr, CODECS))}, not {compression!r}")
+        self._codec = codec = CODECS[compression]
+        level = codec.default if compresslevel is None else compresslevel
+        if not isinstance(level, int) or not codec.lowest <= level <= codec.highest:
+            raise ValueError(f"compresslevel must be a whole number from {codec.lowest} to {codec.highest} "
+                             f"for {compression}, not {level!r}")
         self._mode = mode
-        self._compresslevel = compresslevel
+        self._compression = compression
+        self._compresslevel = level
+        self._compress = codec.compressor(level)
         self.table_name = self._default_table if table_name is None else table_name
         self._sql_name = _quote(self.table_name)
         self._conn = _conn_sh._conn
@@ -419,32 +433,23 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
         return self.keys()
 
     def _encode(self, value):
-        data = pickle.dumps(value)
-        if self._compressor is None:
-            return gzip.compress(data, self._compresslevel)
-        return _compress_from(self._compressor, data)
+        return self._compress(pickle.dumps(value))
 
     def _decode(self, data):
         return pickle.loads(self._decompress(data))
 
     def _decompress(self, blb) -> bytes:
-        """The pickled bytes of a stored value. The first bytes say how it was compressed."""
-        if blb[0:2] == b'\x1f\x8b':
-            return gzip.decompress(blb)
-        if blb[0:1] != b'\x78':
-            return bz2.decompress(blb)
+        return decompress(blb, self._find_dictionary)
+
+    def _find_dictionary(self, needed: bytes) -> bytes:
+        """This shelf's dictionary, if it is the one with this checksum."""
         if self._dictionary is None:
             self._load_dictionary()
-        # zlib's format puts the checksum of the dictionary it needs in bytes 2 to 5 (RFC 1950)
-        if self._dictionary is None or blb[2:6] != zlib.adler32(self._dictionary).to_bytes(4, "big"):
+        if self._dictionary is None or checksum(self._dictionary) != needed:
             raise DictionaryNotFoundError(
                 f"the dictionary for this value of {self.table_name!r} isn't in the {_DICTIONARIES} table. "
                 "If the shelf was renamed, or copied from another file, its row there has to match.")
-        unzip = zlib.decompressobj(zdict=self._dictionary)
-        data = unzip.decompress(blb) + unzip.flush()
-        if not unzip.eof:
-            raise EOFError("a stored value ends too early: the file may be damaged")
-        return data
+        return self._dictionary
 
     def _load_dictionary(self):
         """Read this shelf's dictionary, if it has one. Once saved, it never changes."""
@@ -453,8 +458,8 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
                 f"SELECT DATA FROM {_DICTIONARIES} WHERE SHELF = ?", [self.table_name]).fetchone()
             if row is not None:
                 self._dictionary = row[0]
-                if self._compresslevel > 0:
-                    self._compressor = zlib.compressobj(self._compresslevel, zdict=row[0])
+                if self._codec.dictionaries:
+                    self._compress = self._codec.compressor(self._compresslevel, row[0])
 
     def build_dictionary(self) -> float:
         """Make small, similar values take less space, by sharing what they have in common.
@@ -464,15 +469,18 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
         values with it from now on. Values already stored stay as they are
         until they are stored again.
 
-        Returns the share of space it saves compared with gzip, such as 0.52,
+        Returns the share of space it saves compared with no dictionary, such as 0.52,
         measured on sampled values that were left out of the dictionary. If it
         would save less than 5%, there are fewer than 20 values, or the shelf
         has a dictionary already, nothing changes and the result is 0.0.
 
         Saves at once, along with any earlier unflushed writes on this
         connection. sqlite-store 0.6.0 and earlier can't read the new values.
+        Works with gzip, zlib and zstd compression.
         """
         self._check_writable()
+        if not self._codec.dictionaries:
+            raise ValueError(f"{self._compression} can't use a dictionary here: use gzip, zlib or zstd")
         if self._compresslevel == 0:
             raise ValueError("build_dictionary() needs a shelf that compresses, and this one has compresslevel=0")
         self._load_dictionary()
@@ -485,11 +493,11 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
             f"SELECT DATA FROM {self._sql_name} WHERE rowid = ?", [rowid]))
         starts = [data[:4096] for data in itertools.islice(values, len(ids) * 3 // 4)]
         dictionary = b"".join(starts)[:_DICTIONARY_SIZE]
-        compressor = zlib.compressobj(self._compresslevel, zdict=dictionary)
+        with_dictionary = self._codec.compressor(self._compresslevel, dictionary)
         before = after = 0
         for data in values:
-            before += len(gzip.compress(data, self._compresslevel))
-            after += len(_compress_from(compressor, data))
+            before += len(self._compress(data))
+            after += len(with_dictionary(data))
         if after >= 0.95 * before:
             return 0.0
         self._write(f"CREATE TABLE IF NOT EXISTS {_DICTIONARIES} "
@@ -500,9 +508,11 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
         self._load_dictionary()
         return 1 - after / before
 
+    def _store_sql(self) -> str:
+        return f"INSERT INTO {self._sql_name} (NAME, DATA) VALUES (?,?){_KEEP_PLACE}"
+
     def __setitem__(self, key: str, value: V):
-        self._write(f"INSERT INTO {self._sql_name} (NAME, DATA) VALUES (?,?)",
-                           [key, self._encode(value)])
+        self._write(self._store_sql(), [key, self._encode(value)])
 
     def update(self, other=(), /, **more) -> None:
         """Store every pair from a mapping, an iterable of pairs, or keyword arguments.
@@ -520,7 +530,7 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
                     self._check_writable()
                     yield key, self._encode(value)
 
-        self._conn_sh._write_many(f"INSERT INTO {self._sql_name} (NAME, DATA) VALUES (?,?)", rows())
+        self._conn_sh._write_many(self._store_sql(), rows())
 
     def _delete(self, where: str = "", params=()) -> int:
         """Delete the matching values, or all of them; returns how many were deleted."""
@@ -1448,3 +1458,6 @@ class Join:
         If .uses_index is False, or a step says SCAN on a large table, index the columns in on.
         """
         return Statement(self.sql, self._stores[0]._conn_sh._plan(*self._select(_JoinScope(self._stores))))
+
+
+from ._async import AsyncConnection  # noqa: E402  (it needs the classes above)

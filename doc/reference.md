@@ -11,7 +11,7 @@ The operations of each store are in [json.md](json.md) and [table.md](table.md).
 ## Requirements
 
 - **Python 3.9 or later,** and only its standard library.
-- **SQLite 3.24 or later** for `acquire()`, and **3.33 or later** to open stores read-only. Check with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
+- **SQLite 3.24 or later** for `acquire()` and for replacing values in a shelf while looping over it (on older versions, that loop may never end), and **3.33 or later** to open stores read-only. Check with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
 - **SQLite's JSON functions** are optional. Without them, `documents().find()` filters in Python, and documents have no `create_index()` or joins on a field ([json.md](json.md)).
 - **Type hints** are visible to type checkers from 0.2.3. mypy skips earlier releases with an `import-untyped` error.
 
@@ -36,11 +36,13 @@ Each method takes a name and an optional `mode`, and creates the table if it isn
 
 | Method | Name if you leave it out | What it opens |
 |---|---|---|
-| `conn.shelve(name, mode="rw", compresslevel=6)` | `SHELVE` | A dict of pickled, compressed values |
+| `conn.shelve(name, mode="rw", compresslevel=6, compression="gzip")` | `SHELVE` | A dict of pickled, compressed values |
 | `conn.documents(name, mode="rw")` | `DOCUMENTS` | A dict of JSON documents you can query by field |
 | `conn.table(name, mode="rw")` | `ROWS` | Rows of columns you can query |
 
 `mode="r"` opens one shelf or table read-only: writing to it raises an error, and so does opening one that doesn't exist. Other shelves in the file, and the same shelf opened again without `mode="r"`, can still be written. To make the whole file read-only, use `Connection(path, mode="r")`.
+
+`compression` is the format for the values a shelf stores: `"gzip"`, `"zlib"`, `"bz2"`, `"xz"`, `"zstd"`, `"lz4"` or `"brotli"`. [Which compression to choose](compress_lib.md) compares them, with the levels each one has. Any shelf reads them all.
 
 `compresslevel` is how hard gzip works on the values a shelf stores: 1 is fastest, 9 is smallest, and 0 doesn't compress. It applies only to values stored through that shelf and isn't saved in the file, so pass it each time you open the shelf to write. On real files (Python source, C headers, JSON, compiled libraries), level 6 compressed about 2 to 3 times faster than level 9, and the result was 0.3 to 2.3% larger. Before 0.4.0, shelves always used level 9. For many small, similar values, [share a dictionary](compression.md) instead.
 
@@ -54,6 +56,7 @@ Each method takes a name and an optional `mode`, and creates the table if it isn
 | Writing through a read-only connection, or opening a table that doesn't exist on one | `sqlite3.OperationalError`: attempt to write a readonly database |
 | Writing to a shelf or table opened with `mode="r"` | `sqlite3.OperationalError`, naming the shelf or table |
 | Opening a table that doesn't exist with `mode="r"`, as in `conn.shelve("name", mode="r")` | `TableNotFoundError`, naming the missing table. It's a kind of `AssertionError`, which versions before 0.4.1 raised. |
+| Using `compression="zstd"`, `"lz4"` or `"brotli"`, or reading such a value, without its package | `ImportError`, saying what to install |
 | Reading a value whose [compression dictionary](compression.md) isn't in the file | `DictionaryNotFoundError`, naming the shelf |
 | Opening a file that isn't a SQLite database | `sqlite3.DatabaseError`: file is not a database |
 | Storing a value that isn't JSON in a document shelve, or isn't a plain value in a table | `TypeError`; for `NaN` and `Infinity` in a document, `ValueError` |
@@ -62,10 +65,12 @@ Each method takes a name and an optional `mode`, and creates the table if it isn
 ## Limitations
 
 - **Writes are saved in batches.** Nothing is on disk until `flush()` (or `acquire()`, which saves at once), so a crash loses the writes since the last one. There's no per-write commit option.
+- **Don't add keys to a shelf while looping over its `items()` or `values()`,** or a document shelf's `find()`. New keys go at the end, so the loop can reach them too and never finish. The same goes for deleting a key and adding it back. Loop over `list(shelf)`, or write to another shelf. Replacing the values of existing keys is safe: they keep their place, as in a dict, and the loop visits each key once. If you replace a value the loop hasn't reached yet, it may give you the old one or the new one.
 - **No `writeback`.** Change a value, then assign it back, as in the [shelve example](../README.md#shelf-coming-from-pythons-shelve).
 - **One machine only.** Processes can share a file only on the same machine, because WAL mode needs memory they all share. On a network drive, pass `wal=False`, and don't let several processes use the file at once: SQLite's file locking is unreliable on many network file systems.
 - **Extra files while open.** A file database gets `-wal` and `-shm` files next to it, which SQLite removes when the last connection closes. To back up or copy a store, close every connection first, or copy all three files together. More in [WAL.md](WAL.md).
-- **One connection per thread.** A `Connection` has no locking of its own, so don't use one from several threads at once. Separate connections and processes can share a file.
+- **One connection per thread.** Using a file from several threads is safe when each opens its own `Connection`. One `Connection` has no locking of its own, so don't use it from several threads at once: writes can fail or be lost. An in-memory database belongs to one connection, so threads can't share it this way.
+- **Calls block.** In an asyncio program, use [`AsyncConnection`](asyncio.md), which keeps them off the event loop.
 - **Not a cache manager.** There's no expiry, size limit or eviction; [diskcache](https://github.com/grantjenks/python-diskcache) has those.
 - **Tables hold plain values:** `int`, `float`, `str`, `bytes`, `bool` and `None`. Put other objects in a shelve.
 - **Compression takes most of the time when filling a shelf.** `update()` batches its SQL, but each value is still pickled and gzip-compressed. A lower `compresslevel` helps with large values. Document shelves and tables skip that, so they fill faster.

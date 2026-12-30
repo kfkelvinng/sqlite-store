@@ -53,6 +53,7 @@ One file can hold many of each, under different names.
 
 **Use it when** you have one machine and want to:
 - save results as you go, so a script that crashes [picks up where it left off](doc/shelve_cache.md)
+- work through [more data than fits in memory](#process-more-data-than-fits-in-memory), one item at a time
 - store text-heavy data, such as HTML, in less space
 - split jobs between a few [worker processes](doc/acquire.md)
 - mix objects, JSON and rows without running a database server
@@ -61,7 +62,7 @@ One file can hold many of each, under different names.
 
 | Need | Try |
 |---|---|
-| A cache with expiry or size limits, or one used by many threads | [diskcache](https://github.com/grantjenks/python-diskcache) |
+| A cache with expiry or size limits, or one object shared by many threads | [diskcache](https://github.com/grantjenks/python-diskcache) |
 | A plain persistent dict that writes large values as fast as possible | [sqlitedict](https://github.com/piskvorky/sqlitedict) |
 | Foreign keys, migrations, grouping or full SQL | `sqlite3`, [sqlite-utils](https://github.com/simonw/sqlite-utils) or an ORM |
 | Several machines writing at once | a database server, such as PostgreSQL |
@@ -69,7 +70,7 @@ One file can hold many of each, under different names.
 **Know before you start:**
 - **Nothing is saved until `flush()`,** `close()` or the end of a `with` block. A crash loses the writes since then.
 - **Only open shelves you trust.** Shelf values are unpickled when they're read, and unpickling untrusted data can run arbitrary code, as with Python's own `shelve`. Documents and tables never unpickle.
-- **Use one connection per thread.** Separate processes on one machine can share a file.
+- **It's thread-safe when each thread opens its own `Connection`.** Don't share one between threads: writes can be lost. The same goes for processes, and all of them can use the same file on one machine. Call `flush()` soon after writing, because others wait to write until you do.
 - **It's young.** The API can still change between 0.x releases; the [release notes](https://github.com/kfkelvinng/sqlite-store/releases) say when it does.
 
 The rest are in [Limitations](doc/reference.md#limitations).
@@ -118,6 +119,25 @@ with Connection("store.db") as conn:  # open: one SQLite file, no suffixes added
 | Tiny dicts (10,000) | 0.59 MB | 1.00 MB | larger: each value is too small to compress |
 
 That's gzip level 6, the default. `conn.shelve("cache", compresslevel=9)` makes files a little smaller but writes slower, and `compresslevel=0` skips compression, for data like JPEGs. Any shelf can read values stored at any level.
+
+**Faster or smaller than gzip?** Choose another format when you open the shelf. Reading works out the format by itself:
+
+```python
+from sqlite_shelve import Connection
+
+with Connection("store.db") as conn:
+    archive = conn.shelve("archive", compression="xz")  # or "zlib", "bz2"; no other package needed
+    archive["log"] = "GET /home 200\n" * 10_000
+
+    # These need a package, such as: pip install "sqlite-store[zstd]"
+    # conn.shelve("pages", compression="zstd")    about gzip's size, and much faster
+    # conn.shelve("frames", compression="lz4")    the fastest, but larger
+    # conn.shelve("html", compression="brotli")   smaller for text
+
+    print(len(conn.shelve("archive")["log"]))  # 140000
+```
+
+[Which compression to choose](doc/compress_lib.md) compares them all. Versions up to 0.6.0 can read only gzip and bz2.
 
 **Many small, similar values?** gzip compresses each one on its own, so it can't remove what they have in common. A shared dictionary can. Build one once the shelf has some values:
 
@@ -171,6 +191,75 @@ with Connection("store.db") as a, Connection("store.db") as b:
 ```
 
 More in [acquire.md](doc/acquire.md): four worker processes sharing a job list, and what happens when a worker crashes.
+
+### Process more data than fits in memory
+
+Values stay on disk until you ask for them, and loops load one at a time. So your data can be as large as your disk, not your memory:
+
+```python
+from sqlite_shelve import Connection
+
+def download():                             # stands in for your data: yields one item at a time
+    for i in range(1000):
+        yield f"page-{i}", f"<html>{'word ' * (i * 37 % 1000)}</html>"
+
+with Connection("big.db") as conn:
+    pages = conn.shelve("pages")
+    pages.update(download())                # stores each page as it arrives
+
+    words = conn.table("words")
+    words[words.id > 0].delete()            # start again if this is run twice
+    for name, html in pages.items():        # loads one page at a time
+        words.append(page=name, count=html.count("word"))
+
+    top = words.order_by(words.count, desc=True).limit(3)  # SQLite sorts, not Python
+    print([(row["page"], row["count"]) for row in top])    # [('page-27', 999), ('page-54', 998), ('page-81', 997)]
+```
+
+The most memory the whole program used, on Windows with Python 3.11 (the 1 GB was stored with `compresslevel=0`):
+
+| Task | Data | Peak memory |
+|---|---|---|
+| Store, read, or process 1,000 values of 1 MB | 1 GB | **22 MB** |
+| Search or loop over 300,000 documents | 313 MB | **15 MB** |
+| Sort 1,000,000 rows | 128 MB | **17 MB** |
+| The same rows, loaded with `list(table)` | 128 MB | 505 MB |
+
+- **Loop, don't collect.** `list(pages.values())` or `dict(pages)` loads everything.
+- **Each single value has to fit in memory,** so store a large file or array in pieces.
+- **You can replace values as you loop.** Each key is visited once:
+
+  ```python
+  with Connection("big.db") as conn:
+      pages = conn.shelve("pages")
+      for name, html in pages.items():
+          pages[name] = html.replace("word", "term")
+  ```
+
+- **Don't add keys to a shelf while looping over its own `items()` or `values()`:** the loop may reach them too, and never end. Write to another shelf, or loop over `list(pages)`, which loads only the keys.
+
+### Use it from asyncio
+
+`AsyncConnection` works on a thread of its own, so the event loop keeps running. Write ordinary functions that take a connection, and `run()` them:
+
+```python
+import asyncio
+from sqlite_shelve import AsyncConnection
+
+def add_visit(conn, url):                # an ordinary function, using the ordinary API
+    visits = conn.shelve("visits")
+    visits[url] = visits.get(url, 0) + 1
+    return visits[url]
+
+async def main():
+    async with AsyncConnection("store.db") as db:
+        await asyncio.gather(*(db.run(add_visit, "/home") for _ in range(100)))
+        print(await db.run(add_visit, "/home"))  # 101 the first time
+
+asyncio.run(main())
+```
+
+Each `run()` is saved when the function returns, and undone if it raises an error. Nothing gets in between its steps, so no visit is lost. Return finished results, such as `list(rows)`. More in [asyncio.md](doc/asyncio.md).
 
 ### Documents: query JSON
 
@@ -337,9 +426,9 @@ How sqlite-store compares with Yelp's sqlite3dbm, Python's `dbm.sqlite3`, sqlite
 | Full dict API | ✅ | ✅ | ✅ (via `shelve`) | ✅ | ✅ |
 | Typed values (`SqliteShelve[MyType]`) | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Several tables in one file | ✅ | ❌ | ❌ | ✅ | ❌ |
-| Built-in compression | ✅ gzip, with [shared dictionaries](doc/compression.md) | ❌ | ❌ | Do-it-yourself | ✅ (JSON + zlib option) |
+| Built-in compression | ✅ gzip and [six others](doc/compress_lib.md), with [shared dictionaries](doc/compression.md) | ❌ | ❌ | Do-it-yourself | ✅ (JSON + zlib option) |
 | Choose per-write or batched commits | Batched only | Per-write only | Per-write only | ✅ either | Per-write, plus `transact()` |
-| Safe with several threads | ❌ (one connection per thread) | ❌ | ❌ | ✅ (one background writer thread) | ✅ |
+| Safe with several threads | ✅ With one connection per thread | ❌ | ✅ With one connection per thread | ✅ (one background writer thread) | ✅ |
 | Safe with several processes | ✅ Basic (WAL mode, configurable wait) | ❌ | Basic | Basic | ✅ (designed for it) |
 | Atomic insert-if-absent | ✅ `acquire()` | ❌ | ❌ | ❌ | ✅ `add()` |
 | Query by value | ✅ `table()`: comparisons, `&` `\|` `~`, arithmetic, ranges ([table.md](doc/table.md)); `documents().find()`: equality on JSON fields ([json.md](doc/json.md)) | ❌ | ❌ | ❌ | Tags only |
