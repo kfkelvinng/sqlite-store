@@ -139,6 +139,7 @@ with Connection() as conn:
 |---|---|
 | `a.join(b, a.x == b.y)` | The pairs of rows where the condition is true, as `(row of a, row of b)`. Any condition works, but only `==` can use an index well. |
 | `a.join(b, on, how="left")` | Also keeps rows of `a` with no match, as `(row, None)`. |
+| `(a @ b)[a.x == b.y]` | The same pairs as `a.join(b, a.x == b.y)`. `(a @ b @ c)[...]` matches more tables, and shelves or documents work too. |
 | `j.join(c, on)` | Match one more table, which adds an item to each tuple. Join every table before filtering. |
 | `j[condition]` | Only the matches where the condition is true. It can use columns from every table. After a left join, a condition on `b`'s columns also drops rows with no match, unless it is `b.id == None`. |
 | `for x, y in j`, `len(j)` | The matches in `id` order of the first table, then the second; how many there are. |
@@ -148,6 +149,9 @@ with Connection() as conn:
 - **Index both sides of the match,** and filtered joins read only what they need: 100,000 orders joined to 10,000 users and filtered to 552 pairs took about 4 ms, against about 300 ms for a Python loop and 100 ms with only one side indexed. `j.explain()` shows what SQLite does; `AUTOMATIC` in a plan means it built a temporary index because one is missing.
 - **To read everything, use a loop.** With no filter, building a dict of one side and looping over the other was about twice as fast.
 - **Rows arrive once all matches are found,** because they are sorted at the end.
+- **`@` needs a condition that mentions every table added with it;** until then, using the join raises `TypeError`, because each row would be paired with every row of the other table. It can't tell whether the condition matches the tables with each other: `(orders @ users)[users.city == "HK"]` pairs every order with every user in Hong Kong.
+- **`@` has no left join.** Use `join(..., how="left")`. The two can be combined, as in `(a @ b).join(c, a.z == c.z, how="left")[a.x == b.y]`.
+- **Keep the brackets around `a @ b`.** `a @ b[...]` would filter `b` first, and raises an error.
 - **Use the same objects throughout.** `a.x` belongs to the object `a`, so a column from another `conn.table("a")` raises `ValueError`. That is how to join a table to itself: `staff, bosses = conn.table("emp"), conn.table("emp")`, then `staff.join(bosses, staff.boss == bosses.id)`.
 - **Types must match.** The number `5` doesn't equal the text `"5"`, except when one side is `id`.
 - **Joins only read.** Setting a column on one raises `AttributeError`. All of its stores must come from the same `Connection`.
@@ -248,6 +252,7 @@ In a plan, `SEARCH ... USING INDEX` reads only the matching rows, and `SCAN` rea
 ## Things to watch
 
 - **Parentheses.** `t[t.x > t.y & t.x > 3]` raises `TypeError`, because Python reads it as the chained comparison `t.x > (t.y & t.x) > 3`. Write `t[(t.x > t.y) & (t.x > 3)]`. Python's `and`, `or` and `not` raise the same error; use `&`, `|` and `~`.
+- **Use only the table's own columns.** `orders[orders.user == users.uid]` raises `ValueError`, because `orders[...]` reads one table. Use a [join](#joins) to match two. Up to 0.8.1, the other table's columns counted as missing with no error, so `del orders[users.uid == None]` deleted every row.
 - **Missing values match nothing.** A comparison involving `None` is neither true nor false in SQL, so a row without `y` is in neither `t[t.y > 3]` nor `t[~(t.y > 3)]`. Use `isnull()` to find those rows.
 - **Booleans come back as integers.** `True` is stored and read back as `1`.
 - **`list(sel)` counts first.** Python's `list()` asks for `len()` before reading the rows, so it runs a `SELECT COUNT(*)` as well. `list(iter(sel))` and `for row in sel` run only the `SELECT`.

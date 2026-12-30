@@ -72,7 +72,7 @@ That covers the tasks that share this `AsyncConnection`. Another process can sti
 - **Cancelling a task doesn't stop a function that has started.** Python can't interrupt a thread, so the function finishes and its writes are saved. One that is still waiting its turn never runs. The same goes for a timeout, such as `asyncio.wait_for()`.
 - **A slow function holds up the others.** That includes one waiting for another process to release the write lock, which takes up to `timeout` seconds (5 unless you set it). The event loop keeps running, but later `run()` calls wait.
 - **Don't keep `conn` or a shelf for use outside the function.** They belong to that thread.
-- **Don't use `asyncio.to_thread()` with a shared `Connection`.** It uses several threads, and [one connection isn't safe to share](reference.md#limitations). In three test runs, 400 tasks that each stored a value and appended a row gave between 12 and 207 errors. In the worst one, more than half of the rows were missing.
+- **Don't use `asyncio.to_thread()` with a shared `Connection`.** It uses several threads, and [one connection isn't safe to share](reference.md#what-goes-wrong-when-threads-share-a-connection). In three test runs, 400 tasks that each stored a value and appended a row gave between 12 and 207 errors. In the worst one, more than half of the rows were missing.
 
 ## What it costs
 
@@ -100,4 +100,5 @@ Measured on one Windows PC, with Python 3.9, 3.11 and 3.14.
 
 - **No async version of every method.** SQLite has no async mode, so every async SQLite library runs blocking calls on a thread. Methods such as `await pages.get(url)` would repeat the whole API, and other tasks could get in between two of them. Python also has no `await` for `pages[url] = html`.
 - **One thread, not several.** A connection isn't safe to share between threads. It also means that in-memory databases work, and that reads take turns.
+- **All the compressing happens on that thread too,** so more tasks don't store large values faster. In a test of the same design with ordinary threads, storing 60 texts of 294 KB from four of them took 0.97 s, against 0.43 s when each had its own `Connection`. If that matters more than sharing one connection, use [a connection for each thread](reference.md#threads), through `asyncio.to_thread()`.
 - **Each `run()` saves by itself,** unlike `Connection`, where nothing is saved until `flush()`. Otherwise one task's `flush()` would save another task's half-finished work.

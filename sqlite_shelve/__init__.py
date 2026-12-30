@@ -1,4 +1,4 @@
-__version__ = "0.8.1"
+__version__ = "0.9.0"
 
 import pickle
 import dataclasses
@@ -1040,6 +1040,17 @@ class Table(_Store):
         return f"INSERT INTO {self._sql_name} ({names}) VALUES ({', '.join('?' for _ in keys)})"
 
     # reading
+    def _check_columns(self, expr: Optional[Expr]):
+        """Refuse another table's columns, which would be looked up in this table and mostly read as missing."""
+        for leaf in expr._leaves() if expr is not None else ():
+            # a column from another object for the same table is fine; a shelf's .key raises when compiled
+            if isinstance(leaf, _Col) and leaf.store is not None \
+                    and leaf.store.table_name.lower() != self.table_name.lower():
+                raise ValueError(
+                    f"column {leaf.name!r} belongs to the table {leaf.store.table_name!r}, but this query only "
+                    f"reads {self.table_name!r}. To match rows of both, use join(), such as "
+                    "orders.join(users, orders.user == users.uid)")
+
     def _where(self, condition: Optional[Expr], existing: set, inline=False):
         if condition is None:
             return "", []
@@ -1103,6 +1114,13 @@ class Table(_Store):
         """
         return Join([self], [], None).join(other, on, how)
 
+    def __matmul__(self, other: Union["Table", SqliteShelve]) -> "Join":
+        """The same matches as join(), with every condition in the brackets:
+
+        (orders @ users)[(orders.user == users.uid) & (users.city == "HK")].
+        """
+        return Join([self], [], None) @ other
+
     def max(self, column):
         """The largest value of a column, or of an expression such as t.x + t.y. See Selection.max."""
         return Selection(self, None).max(column)
@@ -1142,6 +1160,8 @@ class Selection:
 
     def __init__(self, table: Table, condition: Optional[Expr], columns: Optional[list] = None,
                  order: Tuple[Expr, ...] = (), desc: bool = False, limit: Optional[int] = None):
+        for expr in (condition, *order):
+            table._check_columns(expr)
         self._table, self._condition, self._columns = table, condition, columns
         self._order, self._desc, self._limit = order, desc, limit
 
@@ -1234,8 +1254,10 @@ class Selection:
     # aggregates: one SQL query each, which uses an index when SQLite can
     def _aggregate(self, template: str, column):
         t = self._table
+        column = _column(column)
+        t._check_columns(column)
         existing = t._all_columns()
-        value_sql, value_params = _column(column)._compile(existing)
+        value_sql, value_params = column._compile(existing)
         where, params = t._where(self._filter(), existing)
         sql = f"SELECT {template.format(value_sql)} FROM {t._sql_name}{where}"
         return t._conn.execute(sql, value_params + params).fetchone()[0]
@@ -1337,6 +1359,12 @@ class Join:
             raise ValueError(f"{name!r} isn't part of this join")
         return expr
 
+    def __matmul__(self, other: Union[Table, SqliteShelve]) -> "Join":
+        """Match with one more table, shelf or documents; the condition in the brackets says how. See Table.__matmul__."""
+        if not isinstance(other, (Table, SqliteShelve)):
+            return NotImplemented
+        return self._add(other, None, "inner")
+
     def join(self, other: Union[Table, SqliteShelve], on: Expr, how: str = "inner") -> "Join":
         """Match with one more table, shelf or documents, which adds an item to each tuple. See Table.join."""
         if not isinstance(other, (Table, SqliteShelve)):
@@ -1344,6 +1372,12 @@ class Join:
                             f"not {type(other).__name__}")
         if how not in ("inner", "left"):
             raise ValueError(f'how must be "inner" or "left", not {how!r}')
+        joined = self._add(other, on, how)
+        joined._check(on, "on")
+        return joined
+
+    def _add(self, other: Union[Table, SqliteShelve], on: Optional[Expr], how: str) -> "Join":
+        """This join with one more store. on is None for a store added with @."""
         if any(other is s for s in self._stores):
             raise ValueError(f"{other.table_name!r} is already in this join; to join a table to itself, "
                              "open it twice: a, b = conn.table(name), conn.table(name)")
@@ -1351,9 +1385,14 @@ class Join:
             raise ValueError("both sides of a join must come from the same Connection")
         if self._condition is not None:
             raise ValueError("join every table first, then filter with [condition]")
-        joined = Join(self._stores + [other], self._ons, None)
-        joined._ons = self._ons + [(joined._check(on, "on"), how)]
-        return joined
+        return Join(self._stores + [other], self._ons + [(on, how)], None)
+
+    def _unmatched(self) -> list:
+        """The names of stores added with @ that no condition mentions: every row would pair with every other."""
+        conditions = [self._condition] + [on for on, _ in self._ons]
+        used = [leaf.store for c in conditions if c is not None for leaf in c._leaves()]
+        return [store.table_name for store, (on, _) in zip(self._stores[1:], self._ons)
+                if on is None and not any(store is u for u in used)]
 
     def __getitem__(self, condition: Expr) -> "Join":
         """join[condition]: only the matches where the condition is true. It can use every table's columns."""
@@ -1364,6 +1403,10 @@ class Join:
 
     def _from(self, scope: _JoinScope, inline=False) -> Tuple[str, list]:
         """The FROM and WHERE clauses, and their values."""
+        unmatched = self._unmatched()
+        if unmatched:
+            raise TypeError(f"no condition says which rows of {', '.join(map(repr, unmatched))} match; add one in "
+                            "brackets, such as (orders @ users)[orders.user == users.uid]")
         sql, params = "", []
         for i, (store, alias, _) in enumerate(scope):
             source = store._sql_name if alias == store._sql_name else f"{store._sql_name} AS {alias}"
@@ -1371,6 +1414,9 @@ class Join:
                 sql = f" FROM {source}"
                 continue
             on, how = self._ons[i - 1]
+            if on is None:  # added with @: the match is in the WHERE clause
+                sql += f" JOIN {source}"
+                continue
             on_sql, p = on._compile(scope, inline)
             sql += f" {'LEFT JOIN' if how == 'left' else 'JOIN'} {source} ON {on_sql}"
             params += p
@@ -1442,7 +1488,10 @@ class Join:
         return self._execute(f"SELECT COUNT(*){source}", params).fetchone()[0]
 
     def __repr__(self):
-        return f"<Join of {', '.join(repr(s.table_name) for s in self._stores)} with {len(self)} matches>"
+        names = ", ".join(repr(s.table_name) for s in self._stores)
+        if self._unmatched():
+            return f"<Join of {names}, which needs a condition>"
+        return f"<Join of {names} with {len(self)} matches>"
 
     @property
     def sql(self) -> str:
