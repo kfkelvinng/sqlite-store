@@ -81,6 +81,8 @@ The rest are in [Limitations](doc/reference.md#limitations).
 
 The [example from Python's `shelve` docs](https://docs.python.org/3/library/shelve.html#example), line for line. The API is the same; the difference is on disk.
 
+![Reading a value from a shelf gives a copy in memory; changing the copy does nothing on disk until you store it back](doc/images/shelf-copy.svg)
+
 ```python
 from sqlite_shelve import Connection
 
@@ -122,6 +124,8 @@ That's gzip level 6, the default. `conn.shelve("cache", compresslevel=9)` makes 
 
 **Faster or smaller than gzip?** Choose another format when you open the shelf. Reading works out the format by itself:
 
+![Bars comparing formats on HTML pages of 51 KB: gzip takes 15% of the pickled size, xz 11%, zstd 14%, lz4 23% and brotli 12%; lz4 and zstd are the fastest to store](doc/images/compression.svg)
+
 ```python
 from sqlite_shelve import Connection
 
@@ -141,6 +145,8 @@ with Connection("store.db") as conn:
 
 **Many small, similar values?** gzip compresses each one on its own, so it can't remove what they have in common. A shared dictionary can. Build one once the shelf has some values:
 
+![Without a dictionary every record repeats the field names; after build_dictionary() they are stored once and each record keeps only its own values](doc/images/dictionary.svg)
+
 ```python
 from sqlite_shelve import Connection
 
@@ -159,6 +165,8 @@ In tests, new values took about 74% less space for small records and about 50% l
 
 **Type hints.** Annotate a shelve with its value type, and type checkers such as mypy check what you store and read:
 
+![The type checker accepts the float 1.25 for a shelf of floats and flags the text "cheap"](doc/images/type-hints.svg)
+
 ```python
 from sqlite_shelve import Connection, SqliteShelve
 
@@ -174,6 +182,8 @@ The hint is only for type checkers: at runtime, any pickle-able value is stored.
 ### Shelf: share work between processes
 
 `acquire(key, value)` stores the value only if the key isn't there yet, and saves at once. It returns `True` for exactly one caller, even across processes, so workers can claim jobs from a shared file and skip the ones already taken.
+
+![Two workers try to acquire job-1 in one file: worker A gets True and does it, worker B gets False and skips it](doc/images/acquire.svg)
 
 ```python
 from sqlite_shelve import Connection
@@ -195,6 +205,8 @@ More in [acquire.md](doc/acquire.md): four worker processes sharing a job list, 
 ### Process more data than fits in memory
 
 Values stay on disk until you ask for them, and loops load one at a time. So your data can be as large as your disk, not your memory:
+
+![1,000 pages stay on disk, one page at a time is loaded into memory, and a table keeps the counts, from which SQLite picks the three largest](doc/images/larger-than-memory.svg)
 
 ```python
 from sqlite_shelve import Connection
@@ -242,6 +254,8 @@ The most memory the whole program used, on Windows with Python 3.11 (the 1 GB wa
 
 `AsyncConnection` works on a thread of its own, so the event loop keeps running. Write ordinary functions that take a connection, and `run()` them:
 
+![Calls to db.run() wait their turn for one thread, which runs them one at a time and saves each, while the event loop keeps running](doc/images/asyncio.svg)
+
 ```python
 import asyncio
 from sqlite_shelve import AsyncConnection
@@ -264,6 +278,8 @@ Each `run()` is saved when the function returns, and undone if it raises an erro
 ### Documents: query JSON
 
 Document shelves store values as JSON text, so you can find them by field. They use SQLite's JSON functions and indexes when available, and filter in Python when not.
+
+![find(age=30) matches the document alice, and searching address.city for LDN matches the document bob](doc/images/documents.svg)
 
 ```python
 from sqlite_shelve import Connection, JsonUnavailableError
@@ -288,6 +304,8 @@ More in [json.md](doc/json.md): every supported operation, indexes, and how it w
 ### Table: query rows
 
 Tables store rows of named columns, and you query them with NumPy-style expressions that run as SQL. There's no schema to declare: a column appears the first time a row uses it.
+
+![Three small tables: a query picks the matching row, an update adds a checked column to the matching rows, and a delete removes a row](doc/images/table.svg)
 
 ```python
 from sqlite_shelve import Connection
@@ -314,6 +332,8 @@ Wrap each comparison in parentheses and combine them with `&`, `|` and `~`, as i
 
 **Rows from your own classes.** `append()` and `extend()` also take dataclass objects and namedtuples; each field is a column:
 
+![Three Point objects become three rows, with a column for each field](doc/images/dataclass-rows.svg)
+
 ```python
 from dataclasses import dataclass
 from sqlite_shelve import Connection
@@ -333,6 +353,8 @@ with Connection() as conn:
 ### Join tables, shelves and documents
 
 `(a @ b)[condition]` matches the rows of two tables. Each result is a pair of rows:
+
+![Orders and users with the same user id are paired; the order of u9 has no user, and is kept only with how="left"](doc/images/join.svg)
 
 ```python
 from sqlite_shelve import Connection
@@ -362,6 +384,8 @@ with Connection() as conn:
 The condition has to say how the rows match. Using `orders @ users` without one raises `TypeError`.
 
 **Shelves and documents.** A table can also be joined to a shelf by its keys, or to documents by any field. The second item is then the stored value:
+
+![Hits are matched to pages by the key of the shelf, with /new still to do, and logins are matched to people by the email field](doc/images/join-shelf-documents.svg)
 
 ```python
 from sqlite_shelve import Connection
@@ -393,6 +417,8 @@ with Connection() as conn:
 
 **More than two.** Each `@` adds an item to the result. Combine the conditions with `&`, each in its own parentheses:
 
+![An order, a user and a note with the same user id are joined into one result](doc/images/join-three.svg)
+
 ```python
 from sqlite_shelve import Connection
 
@@ -413,6 +439,8 @@ A filtered join on indexed columns is much faster than a Python loop. To read ev
 ### See the SQL behind a query
 
 `explain()` shows the SQL a query runs and whether SQLite uses an index, without running it. `conn.trace()` records every statement a block of code runs.
+
+![A query on x becomes SQL, which uses the index on x to go straight to the 100 matching rows of 1,000](doc/images/explain.svg)
 
 ```python
 from sqlite_shelve import Connection

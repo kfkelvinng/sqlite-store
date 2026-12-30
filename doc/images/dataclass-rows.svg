@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="206" viewBox="0 0 900 206" role="img" aria-labelledby="title desc">
+  <title id="title">Each object becomes a row, and each field a column</title>
+  <desc id="desc">Point(5, 2), Point(1, 9) and Point(7, label="a") become three rows with the columns id, x, y and label.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .bg { fill: #ffffff; }
+    .card { fill: #f6f8fa; stroke: #d0d7de; }
+    .tile { fill: #ffffff; stroke: #d0d7de; }
+    .text { fill: #1f2328; }
+    .muted { fill: #59636e; }
+    .purple-s { stroke: #8250df; } .purple-soft { fill: #dcc5ff; } .purple-bg { fill: #f3e8ff; } .purple-hit { fill: #f3e8ff; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .tile { fill: #0d1117; stroke: #3d444d; }
+      .text { fill: #e6edf3; }
+      .muted { fill: #9198a1; }
+      .purple-s { stroke: #a371f7; } .purple-soft { fill: #4b3285; } .purple-bg { fill: #2b2046; } .purple-hit { fill: #2b2046; }
+    }
+  </style>
+  <rect class="bg" width="900" height="206" rx="12"/>
+  <rect class="card" x="1" y="1" width="898" height="204" rx="11"/>
+  <text class="text sans" x="170" y="34" font-size="16" font-weight="600" text-anchor="middle">Your objects</text>
+  <rect class="purple-hit purple-s" x="50" y="48" width="240" height="38" rx="19"/><text class="text mono" x="170" y="73" font-size="16" font-weight="600" text-anchor="middle">Point(5, 2)</text>
+  <rect class="purple-hit purple-s" x="50" y="94" width="240" height="38" rx="19"/><text class="text mono" x="170" y="119" font-size="16" font-weight="600" text-anchor="middle">Point(1, 9)</text>
+  <rect class="purple-hit purple-s" x="50" y="140" width="240" height="38" rx="19"/><text class="text mono" x="170" y="165" font-size="16" font-weight="600" text-anchor="middle">Point(7, label="a")</text>
+  <rect class="purple-bg" x="346.543" y="74" width="146.915" height="32" rx="6"/><text class="text mono" x="420" y="95.5" font-size="15.5" font-weight="600" text-anchor="middle">t.extend(...)</text>
+  <g class="purple-s" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M312 124 L528 124"/><path d="M521.4 117.9 L528 124 L521.4 130.1"/></g>
+  <text class="text sans" x="700" y="34" font-size="16" font-weight="600" text-anchor="middle">Rows</text>
+  <rect class="tile" x="555" y="48" width="290" height="136" rx="8"/><path class="purple-soft" d="M555 56 a8 8 0 0 1 8 -8 h274 a8 8 0 0 1 8 8 v26 h-290 z"/><text class="text mono" x="568" y="71.12" font-size="15" font-weight="700" text-anchor="start">id</text><text class="muted mono" x="568" y="105.12" font-size="15" font-weight="400" text-anchor="start">1</text><text class="muted mono" x="568" y="139.12" font-size="15" font-weight="400" text-anchor="start">2</text><text class="muted mono" x="568" y="173.12" font-size="15" font-weight="400" text-anchor="start">3</text><text class="text mono" x="628" y="71.12" font-size="15" font-weight="700" text-anchor="start">x</text><text class="muted mono" x="628" y="105.12" font-size="15" font-weight="400" text-anchor="start">5</text><text class="muted mono" x="628" y="139.12" font-size="15" font-weight="400" text-anchor="start">1</text><text class="muted mono" x="628" y="173.12" font-size="15" font-weight="400" text-anchor="start">7</text><text class="text mono" x="688" y="71.12" font-size="15" font-weight="700" text-anchor="start">y</text><text class="muted mono" x="688" y="105.12" font-size="15" font-weight="400" text-anchor="start">2</text><text class="muted mono" x="688" y="139.12" font-size="15" font-weight="400" text-anchor="start">9</text><text class="muted mono" x="688" y="173.12" font-size="15" font-weight="400" text-anchor="start">–</text><text class="text mono" x="758" y="71.12" font-size="15" font-weight="700" text-anchor="start">label</text><text class="muted mono" x="758" y="105.12" font-size="15" font-weight="400" text-anchor="start">–</text><text class="muted mono" x="758" y="139.12" font-size="15" font-weight="400" text-anchor="start">–</text><text class="muted mono" x="758" y="173.12" font-size="15" font-weight="400" text-anchor="start">"a"</text>
+</svg>
