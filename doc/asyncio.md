@@ -20,7 +20,7 @@ async def main():
 asyncio.run(main())
 ```
 
-It's new after 0.7.0. With 0.7.0 or earlier, use a `ThreadPoolExecutor` with one worker, and open, use and close the `Connection` only there.
+It's new in 0.8.0. With earlier versions, use a `ThreadPoolExecutor` with one worker, and open, use and close the `Connection` only there.
 
 - [How run() works](#how-run-works)
 - [Put related steps in one function](#put-related-steps-in-one-function)
