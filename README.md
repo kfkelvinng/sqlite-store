@@ -53,6 +53,7 @@ One file can hold many of each, under different names.
 
 **Use it when** you have one machine and want to:
 - save results as you go, so a script that crashes [picks up where it left off](doc/shelve_cache.md)
+- work through [more data than fits in memory](#process-more-data-than-fits-in-memory), one item at a time
 - store text-heavy data, such as HTML, in less space
 - split jobs between a few [worker processes](doc/acquire.md)
 - mix objects, JSON and rows without running a database server
@@ -190,6 +191,43 @@ with Connection("store.db") as a, Connection("store.db") as b:
 ```
 
 More in [acquire.md](doc/acquire.md): four worker processes sharing a job list, and what happens when a worker crashes.
+
+### Process more data than fits in memory
+
+Values stay on disk until you ask for them, and loops load one at a time. So your data can be as large as your disk, not your memory:
+
+```python
+from sqlite_shelve import Connection
+
+def download():                             # stands in for your data: yields one item at a time
+    for i in range(1000):
+        yield f"page-{i}", f"<html>{'word ' * (i * 37 % 1000)}</html>"
+
+with Connection("big.db") as conn:
+    pages = conn.shelve("pages")
+    pages.update(download())                # stores each page as it arrives
+
+    words = conn.table("words")
+    words[words.id > 0].delete()            # start again if this is run twice
+    for name, html in pages.items():        # loads one page at a time
+        words.append(page=name, count=html.count("word"))
+
+    top = words.order_by(words.count, desc=True).limit(3)  # SQLite sorts, not Python
+    print([(row["page"], row["count"]) for row in top])    # [('page-27', 999), ('page-54', 998), ('page-81', 997)]
+```
+
+The most memory the whole program used, on Windows with Python 3.11 (the 1 GB was stored with `compresslevel=0`):
+
+| Task | Data | Peak memory |
+|---|---|---|
+| Store, read, or process 1,000 values of 1 MB | 1 GB | **22 MB** |
+| Search or loop over 300,000 documents | 313 MB | **15 MB** |
+| Sort 1,000,000 rows | 128 MB | **17 MB** |
+| The same rows, loaded with `list(table)` | 128 MB | 505 MB |
+
+- **Loop, don't collect.** `list(pages.values())` or `dict(pages)` loads everything.
+- **Each single value has to fit in memory,** so store a large file or array in pieces.
+- **Don't assign to a shelf while looping over its own `items()` or `values()`:** the loop may never end. Write to another shelf, or loop over `list(pages)`, which loads only the keys.
 
 ### Use it from asyncio
 
