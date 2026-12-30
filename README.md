@@ -227,7 +227,16 @@ The most memory the whole program used, on Windows with Python 3.11 (the 1 GB wa
 
 - **Loop, don't collect.** `list(pages.values())` or `dict(pages)` loads everything.
 - **Each single value has to fit in memory,** so store a large file or array in pieces.
-- **Don't assign to a shelf while looping over its own `items()` or `values()`:** the loop may never end. Write to another shelf, or loop over `list(pages)`, which loads only the keys.
+- **You can replace values as you loop.** Each key is visited once:
+
+  ```python
+  with Connection("big.db") as conn:
+      pages = conn.shelve("pages")
+      for name, html in pages.items():
+          pages[name] = html.replace("word", "term")
+  ```
+
+- **Don't add keys to a shelf while looping over its own `items()` or `values()`:** the loop may reach them too, and never end. Write to another shelf, or loop over `list(pages)`, which loads only the keys.
 
 ### Use it from asyncio
 

@@ -1,4 +1,5 @@
 import bz2
+import itertools
 import multiprocessing
 import pickle
 import sqlite3
@@ -647,3 +648,78 @@ def test_missing_table_error_is_still_an_assertion_error():
         with pytest.raises(AssertionError, match="no table 'gone'"):  # what versions before 0.4.1 raised
             conn.shelve("gone", mode="r")
         assert conn.sqlite_schema() == []  # and nothing was created
+
+
+# --- replacing values while looping -------------------------------------------
+
+@pytest.mark.parametrize("flush", [False, True])
+@pytest.mark.parametrize("write", [
+    lambda s, k, v: s.__setitem__(k, v),
+    lambda s, k, v: s.update({k: v}),
+], ids=["set", "update"])
+def test_replacing_values_while_looping_visits_each_key_once(db, flush, write):
+    with ss.Connection(db) as conn:
+        shelf = conn.shelve("s", compresslevel=0)
+        shelf.update({str(i): (i, "") for i in range(50)})
+        visited = []
+        for key, (n, _) in itertools.islice(shelf.items(), 200):  # islice: fail rather than loop forever
+            visited.append(key)
+            write(shelf, key, (n + 1, "x" * (n * 997 % 9000)))  # new sizes, so SQLite moves rows between pages
+            if flush:
+                conn.flush()
+        assert visited == [str(i) for i in range(50)]
+        assert [n for n, _ in shelf.values()] == list(range(1, 51))
+
+
+def test_replacing_values_while_looping_over_values(shelf):
+    shelf.update({str(i): i for i in range(50)})
+    seen = []
+    for value in itertools.islice(shelf.values(), 200):
+        seen.append(value)
+        shelf[str(value)] = value
+    assert seen == list(range(50))
+
+
+def test_deleting_values_while_looping_visits_each_key_once(shelf):
+    shelf.update({str(i): i for i in range(50)})
+    visited = []
+    for key, _ in itertools.islice(shelf.items(), 200):
+        visited.append(key)
+        del shelf[key]
+    assert visited == [str(i) for i in range(50)]
+    assert len(shelf) == 0
+
+
+def test_replaced_values_keep_their_place(shelf):
+    shelf.update(a=1, b=2, c=3)
+    shelf["a"] = 10
+    shelf.update(b=20)
+    assert shelf.setdefault("a", 99) == 10
+    assert not shelf.acquire("b", 99)
+    assert list(shelf.items()) == [("a", 10), ("b", 20), ("c", 3)]
+    shelf["d"] = 4
+    del shelf["a"]
+    shelf["a"] = 1  # added again, so it goes to the end
+    assert [k for k, _ in shelf.items()] == ["b", "c", "d", "a"]
+
+
+def test_replacing_while_looping_works_on_files_from_earlier_versions(db):
+    old = sqlite3.connect(db)
+    old.execute("CREATE TABLE s (NAME TEXT PRIMARY KEY ON CONFLICT REPLACE, DATA BLOB)")
+    for key, value in [("a", 0), ("b", 2), ("a", 1)]:  # how earlier versions replaced a value
+        old.execute("INSERT INTO s (NAME, DATA) VALUES (?,?)", [key, bz2.compress(pickle.dumps(value))])
+    old.commit()
+    old.close()
+    with ss.Connection(db) as conn:
+        shelf = conn.shelve("s")
+        for key, value in itertools.islice(shelf.items(), 20):
+            shelf[key] = value + 1
+        assert list(shelf.items()) == [("b", 3), ("a", 2)]
+
+
+def test_values_can_be_replaced_on_sqlite_before_3_24(shelf, monkeypatch):
+    monkeypatch.setattr(ss, "_KEEP_PLACE", "")  # what those versions use
+    shelf["a"] = 1
+    shelf["a"] = 2
+    shelf.update(a=3, b=4)
+    assert dict(shelf) == {"a": 3, "b": 4}

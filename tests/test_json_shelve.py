@@ -1,3 +1,4 @@
+import itertools
 import math
 import sqlite3
 
@@ -211,3 +212,31 @@ def test_del_missing_document_raises_key_error(docs):
         del docs["nobody"]
     del docs["alice"]
     assert "alice" not in docs
+
+
+@pytest.mark.parametrize("flush", [False, True])
+@pytest.mark.parametrize("sql_json, index", [
+    (False, False),
+    pytest.param(True, False, marks=needs_json),
+    pytest.param(True, True, marks=needs_json),
+])
+@pytest.mark.parametrize("read", [lambda d: d.items(), lambda d: d.find(city="HK")], ids=["items", "find"])
+def test_replacing_documents_while_looping_visits_each_once(read, sql_json, index, flush):
+    with ss.Connection(sql_json=sql_json) as conn:
+        docs = conn.documents("d")
+        docs.update({str(i): {"city": "HK", "n": i} for i in range(50)})
+        if index:
+            docs.create_index("city")
+            docs.create_index("n")
+        visited = []
+        for key, doc in itertools.islice(read(docs), 200):  # islice: fail rather than loop forever
+            visited.append(key)
+            docs[key] = {**doc, "n": doc["n"] + 100}
+            if flush:
+                conn.flush()
+        assert visited == [str(i) for i in range(50)]
+        assert [doc["n"] for doc in docs.values()] == list(range(100, 150))
+        assert [k for k, _ in docs.find(n=100)] == ["0"]  # an index follows the replaced value
+        assert list(docs.find(n=0)) == []
+        if index:
+            assert conn._conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]

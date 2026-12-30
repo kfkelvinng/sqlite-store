@@ -377,6 +377,13 @@ class _Store:
         return self._conn_sh._write(sql, params, cursor)
 
 
+# Replacing a value updates its row, so it keeps its place, as in a dict. A plain
+# INSERT, all that SQLite before 3.24 has, moves it to the end instead, where a
+# loop over the shelf's items() reaches it again.
+_KEEP_PLACE = (" ON CONFLICT(NAME) DO UPDATE SET DATA = excluded.DATA"
+               if sqlite3.sqlite_version_info >= (3, 24) else "")
+
+
 class SqliteShelve(_Store, MutableMapping[str, V]):
     _default_table = "SHELVE"
     _data_type = "BLOB"
@@ -501,9 +508,11 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
         self._load_dictionary()
         return 1 - after / before
 
+    def _store_sql(self) -> str:
+        return f"INSERT INTO {self._sql_name} (NAME, DATA) VALUES (?,?){_KEEP_PLACE}"
+
     def __setitem__(self, key: str, value: V):
-        self._write(f"INSERT INTO {self._sql_name} (NAME, DATA) VALUES (?,?)",
-                           [key, self._encode(value)])
+        self._write(self._store_sql(), [key, self._encode(value)])
 
     def update(self, other=(), /, **more) -> None:
         """Store every pair from a mapping, an iterable of pairs, or keyword arguments.
@@ -521,7 +530,7 @@ class SqliteShelve(_Store, MutableMapping[str, V]):
                     self._check_writable()
                     yield key, self._encode(value)
 
-        self._conn_sh._write_many(f"INSERT INTO {self._sql_name} (NAME, DATA) VALUES (?,?)", rows())
+        self._conn_sh._write_many(self._store_sql(), rows())
 
     def _delete(self, where: str = "", params=()) -> int:
         """Delete the matching values, or all of them; returns how many were deleted."""

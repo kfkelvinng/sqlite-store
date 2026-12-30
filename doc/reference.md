@@ -11,7 +11,7 @@ The operations of each store are in [json.md](json.md) and [table.md](table.md).
 ## Requirements
 
 - **Python 3.9 or later,** and only its standard library.
-- **SQLite 3.24 or later** for `acquire()`, and **3.33 or later** to open stores read-only. Check with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
+- **SQLite 3.24 or later** for `acquire()` and for replacing values in a shelf while looping over it (on older versions, that loop may never end), and **3.33 or later** to open stores read-only. Check with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
 - **SQLite's JSON functions** are optional. Without them, `documents().find()` filters in Python, and documents have no `create_index()` or joins on a field ([json.md](json.md)).
 - **Type hints** are visible to type checkers from 0.2.3. mypy skips earlier releases with an `import-untyped` error.
 
@@ -65,7 +65,7 @@ Each method takes a name and an optional `mode`, and creates the table if it isn
 ## Limitations
 
 - **Writes are saved in batches.** Nothing is on disk until `flush()` (or `acquire()`, which saves at once), so a crash loses the writes since the last one. There's no per-write commit option.
-- **Don't assign to a shelf while looping over its `items()` or `values()`.** The new value moves to the end, so the loop can reach it again and never finish. Loop over `list(shelf)`, or write to another shelf.
+- **Don't add keys to a shelf while looping over its `items()` or `values()`,** or a document shelf's `find()`. New keys go at the end, so the loop can reach them too and never finish. The same goes for deleting a key and adding it back. Loop over `list(shelf)`, or write to another shelf. Replacing the values of existing keys is safe: they keep their place, as in a dict, and the loop visits each key once. If you replace a value the loop hasn't reached yet, it may give you the old one or the new one.
 - **No `writeback`.** Change a value, then assign it back, as in the [shelve example](../README.md#shelf-coming-from-pythons-shelve).
 - **One machine only.** Processes can share a file only on the same machine, because WAL mode needs memory they all share. On a network drive, pass `wal=False`, and don't let several processes use the file at once: SQLite's file locking is unreliable on many network file systems.
 - **Extra files while open.** A file database gets `-wal` and `-shm` files next to it, which SQLite removes when the last connection closes. To back up or copy a store, close every connection first, or copy all three files together. More in [WAL.md](WAL.md).
