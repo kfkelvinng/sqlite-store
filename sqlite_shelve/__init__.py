@@ -1449,3 +1449,6 @@ class Join:
         If .uses_index is False, or a step says SCAN on a large table, index the columns in on.
         """
         return Statement(self.sql, self._stores[0]._conn_sh._plan(*self._select(_JoinScope(self._stores))))
+
+
+from ._async import AsyncConnection  # noqa: E402  (it needs the classes above)
