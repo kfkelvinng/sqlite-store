@@ -61,7 +61,7 @@ One file can hold many of each, under different names.
 
 | Need | Try |
 |---|---|
-| A cache with expiry or size limits, or one used by many threads | [diskcache](https://github.com/grantjenks/python-diskcache) |
+| A cache with expiry or size limits, or one object shared by many threads | [diskcache](https://github.com/grantjenks/python-diskcache) |
 | A plain persistent dict that writes large values as fast as possible | [sqlitedict](https://github.com/piskvorky/sqlitedict) |
 | Foreign keys, migrations, grouping or full SQL | `sqlite3`, [sqlite-utils](https://github.com/simonw/sqlite-utils) or an ORM |
 | Several machines writing at once | a database server, such as PostgreSQL |
@@ -69,7 +69,7 @@ One file can hold many of each, under different names.
 **Know before you start:**
 - **Nothing is saved until `flush()`,** `close()` or the end of a `with` block. A crash loses the writes since then.
 - **Only open shelves you trust.** Shelf values are unpickled when they're read, and unpickling untrusted data can run arbitrary code, as with Python's own `shelve`. Documents and tables never unpickle.
-- **Use one connection per thread.** Separate processes on one machine can share a file.
+- **It's thread-safe when each thread opens its own `Connection`.** Don't share one between threads: writes can be lost. The same goes for processes, and all of them can use the same file on one machine. Call `flush()` soon after writing, because others wait to write until you do.
 - **It's young.** The API can still change between 0.x releases; the [release notes](https://github.com/kfkelvinng/sqlite-store/releases) say when it does.
 
 The rest are in [Limitations](doc/reference.md#limitations).
@@ -358,7 +358,7 @@ How sqlite-store compares with Yelp's sqlite3dbm, Python's `dbm.sqlite3`, sqlite
 | Several tables in one file | ✅ | ❌ | ❌ | ✅ | ❌ |
 | Built-in compression | ✅ gzip and [six others](doc/compress_lib.md), with [shared dictionaries](doc/compression.md) | ❌ | ❌ | Do-it-yourself | ✅ (JSON + zlib option) |
 | Choose per-write or batched commits | Batched only | Per-write only | Per-write only | ✅ either | Per-write, plus `transact()` |
-| Safe with several threads | ❌ (one connection per thread) | ❌ | ❌ | ✅ (one background writer thread) | ✅ |
+| Safe with several threads | ✅ With one connection per thread | ❌ | ✅ With one connection per thread | ✅ (one background writer thread) | ✅ |
 | Safe with several processes | ✅ Basic (WAL mode, configurable wait) | ❌ | Basic | Basic | ✅ (designed for it) |
 | Atomic insert-if-absent | ✅ `acquire()` | ❌ | ❌ | ❌ | ✅ `add()` |
 | Query by value | ✅ `table()`: comparisons, `&` `\|` `~`, arithmetic, ranges ([table.md](doc/table.md)); `documents().find()`: equality on JSON fields ([json.md](doc/json.md)) | ❌ | ❌ | ❌ | Tags only |
