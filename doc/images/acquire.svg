@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="190" viewBox="0 0 900 190" role="img" aria-labelledby="title desc">
+  <title id="title">Only one worker gets each job</title>
+  <desc id="desc">Worker A and worker B both call acquire("job-1", ...) on one file. A gets True and owns the job. B gets False, and skips it.</desc>
+  <style>
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .bg { fill: #ffffff; }
+    .card { fill: #f6f8fa; stroke: #d0d7de; }
+    .tile { fill: #ffffff; stroke: #d0d7de; }
+    .lid { fill: #ffffff; stroke: #d0d7de; }
+    .text { fill: #1f2328; }
+    .blue { fill: #0969da; } .blue-s { stroke: #0969da; } .blue-hit { fill: #ddf4ff; }
+    .green { fill: #1a7f37; } .green-s { stroke: #1a7f37; }
+    .lidl { stroke: #ffffff; stroke-width: 2.4; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    .red { fill: #cf222e; } .red-s { stroke: #cf222e; }
+    @media (prefers-color-scheme: dark) {
+      .lidl { stroke: #0d1117; } .red { fill: #f85149; } .red-s { stroke: #f85149; }
+      .bg { fill: #0d1117; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .tile { fill: #0d1117; stroke: #3d444d; }
+      .lid { fill: #0d1117; stroke: #3d444d; }
+      .text { fill: #e6edf3; }
+      .blue { fill: #4493f8; } .blue-s { stroke: #4493f8; } .blue-hit { fill: #132b4a; }
+      .green { fill: #3fb950; } .green-s { stroke: #3fb950; }
+    }
+  </style>
+  <rect class="bg" width="900" height="190" rx="12"/>
+  <rect class="card" x="1" y="1" width="898" height="188" rx="11"/>
+  <rect class="tile" x="30" y="62" width="130" height="92" rx="8"/><circle class="blue" cx="95" cy="90" r="13"/><path class="blue" d="M71 124 a24 18 0 0 1 48 0 z"/><text class="text mono" x="95" y="145" font-size="15" font-weight="600" text-anchor="middle">worker A</text>
+  <rect class="tile" x="740" y="62" width="130" height="92" rx="8"/><circle class="blue" cx="805" cy="90" r="13"/><path class="blue" d="M781 124 a24 18 0 0 1 48 0 z"/><text class="text mono" x="805" y="145" font-size="15" font-weight="600" text-anchor="middle">worker B</text>
+  <path class="blue-hit blue-s" stroke-width="2" d="M340 42 v110 a110 12 0 0 0 220 0 v-110 z"/><ellipse class="lid blue-s" stroke-width="2" cx="450" cy="42" rx="110" ry="12"/>
+  <text class="text mono" x="450" y="88" font-size="17" font-weight="700" text-anchor="middle">"job-1"</text>
+  <g class="blue-s" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M450 97 L450 113"/><path d="M456.1 106.4 L450 113 L443.9 106.4"/></g>
+  <text class="blue mono" x="450" y="134" font-size="17" font-weight="700" text-anchor="middle">"worker A"</text>
+  <text class="text mono" x="250" y="60" font-size="15.5" font-weight="600" text-anchor="middle">acquire("job-1")</text>
+  <g class="blue-s" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M172 78 L328 78"/><path d="M321.4 71.9 L328 78 L321.4 84.1"/></g>
+  <g class="green-s" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M328 128 L172 128"/><path d="M178.6 134.1 L172 128 L178.6 121.9"/></g>
+  <circle class="green" cx="210" cy="154" r="11"/><path class="lidl" d="M205 154 l4 4 l7 -8"/>
+  <text class="text mono" x="228" y="159" font-size="15" font-weight="600" text-anchor="start">True: do it</text>
+  <text class="text mono" x="650" y="60" font-size="15.5" font-weight="600" text-anchor="middle">acquire("job-1")</text>
+  <g class="blue-s" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M728 78 L572 78"/><path d="M578.6 84.1 L572 78 L578.6 71.9"/></g>
+  <g class="red-s" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M572 128 L728 128"/><path d="M721.4 121.9 L728 128 L721.4 134.1"/></g>
+  <circle class="red" cx="600" cy="154" r="11"/><path class="lidl" d="M596 150 l8 8 m0 -8 l-8 8"/>
+  <text class="text mono" x="618" y="159" font-size="15" font-weight="600" text-anchor="start">False: skip</text>
+</svg>

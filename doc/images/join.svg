@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="220" viewBox="0 0 900 220" role="img" aria-labelledby="title desc">
+  <title id="title">A join pairs the rows that match</title>
+  <desc id="desc">Orders and users are matched where orders.user equals users.uid. Order u1 for 30 pairs with the user in HK, and order u2 for 80 with the user in LDN. Order u9 matches no user, and only how="left" keeps it.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .bg { fill: #ffffff; }
+    .card { fill: #f6f8fa; stroke: #d0d7de; }
+    .tile { fill: #ffffff; stroke: #d0d7de; }
+    .text { fill: #1f2328; }
+    .muted { fill: #59636e; }
+    .gray-s { stroke: #c4ccd5; }
+    .purple { fill: #8250df; } .purple-s { stroke: #8250df; } .purple-soft { fill: #dcc5ff; } .purple-bg { fill: #f3e8ff; }
+    .lidl { stroke: #ffffff; stroke-width: 2.4; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    .red { fill: #cf222e; }
+    .hole { fill: none; stroke: #8b949e; stroke-dasharray: 5 5; stroke-width: 2; }
+    @media (prefers-color-scheme: dark) {
+      .lidl { stroke: #0d1117; } .red { fill: #f85149; }
+      .bg { fill: #0d1117; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .tile { fill: #0d1117; stroke: #3d444d; }
+      .text { fill: #e6edf3; }
+      .muted { fill: #9198a1; }
+      .gray-s { stroke: #4a525c; }
+      .purple { fill: #a371f7; } .purple-s { stroke: #a371f7; } .purple-soft { fill: #4b3285; } .purple-bg { fill: #2b2046; }
+    }
+  </style>
+  <rect class="bg" width="900" height="220" rx="12"/>
+  <rect class="card" x="1" y="1" width="898" height="218" rx="11"/>
+  <text class="purple mono" x="125" y="34" font-size="17" font-weight="700" text-anchor="middle">orders</text>
+  <rect class="tile" x="40" y="46" width="170" height="136" rx="8"/><path class="purple-soft" d="M40 54 a8 8 0 0 1 8 -8 h154 a8 8 0 0 1 8 8 v26 h-170 z"/><rect class="purple-bg" x="41" y="80" width="168" height="33"/><rect class="purple" x="40" y="80" width="4" height="33"/><rect class="purple-bg" x="41" y="114" width="168" height="33"/><rect class="purple" x="40" y="114" width="4" height="33"/><text class="text mono" x="53" y="69.12" font-size="15" font-weight="700" text-anchor="start">user</text><text class="text mono" x="53" y="103.12" font-size="15" font-weight="600" text-anchor="start">u1</text><text class="text mono" x="53" y="137.12" font-size="15" font-weight="600" text-anchor="start">u2</text><text class="muted mono" x="53" y="171.12" font-size="15" font-weight="400" text-anchor="start">u9</text><text class="text mono" x="133" y="69.12" font-size="15" font-weight="700" text-anchor="start">total</text><text class="text mono" x="133" y="103.12" font-size="15" font-weight="600" text-anchor="start">30</text><text class="text mono" x="133" y="137.12" font-size="15" font-weight="600" text-anchor="start">80</text><text class="muted mono" x="133" y="171.12" font-size="15" font-weight="400" text-anchor="start">5</text>
+  <text class="text mono" x="265" y="34" font-size="20" font-weight="700" text-anchor="middle">@</text>
+  <path class="purple-s" d="M214 97 L316 97" fill="none" stroke-width="3" stroke-linecap="round"/>
+  <path class="purple-s" d="M214 131 L316 131" fill="none" stroke-width="3" stroke-linecap="round"/>
+  <path class="gray-s" d="M214 165 L262 165" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="4 6"/>
+  <circle class="red" cx="280" cy="165" r="11"/><path class="lidl" d="M276 161 l8 8 m0 -8 l-8 8"/>
+  <text class="purple mono" x="405" y="34" font-size="17" font-weight="700" text-anchor="middle">users</text>
+  <rect class="tile" x="320" y="46" width="170" height="102" rx="8"/><path class="purple-soft" d="M320 54 a8 8 0 0 1 8 -8 h154 a8 8 0 0 1 8 8 v26 h-170 z"/><rect class="purple-bg" x="321" y="80" width="168" height="33"/><rect class="purple" x="320" y="80" width="4" height="33"/><rect class="purple-bg" x="321" y="114" width="168" height="33"/><rect class="purple" x="320" y="114" width="4" height="33"/><text class="text mono" x="333" y="69.12" font-size="15" font-weight="700" text-anchor="start">uid</text><text class="text mono" x="333" y="103.12" font-size="15" font-weight="600" text-anchor="start">u1</text><text class="text mono" x="333" y="137.12" font-size="15" font-weight="600" text-anchor="start">u2</text><text class="text mono" x="413" y="69.12" font-size="15" font-weight="700" text-anchor="start">city</text><text class="text mono" x="413" y="103.12" font-size="15" font-weight="600" text-anchor="start">HK</text><text class="text mono" x="413" y="137.12" font-size="15" font-weight="600" text-anchor="start">LDN</text>
+  <text class="text mono" x="405" y="175" font-size="14" font-weight="600" text-anchor="middle">orders.user == users.uid</text>
+  <g class="purple-s" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M508 114 L566 114"/><path d="M559.4 107.9 L566 114 L559.4 120.1"/></g>
+  <text class="text sans" x="725" y="34" font-size="16" font-weight="600" text-anchor="middle">Pairs of rows</text>
+  <rect class="purple-soft" x="585" y="50" width="130" height="34" rx="6"/><text class="text mono" x="650" y="72" font-size="15" font-weight="600" text-anchor="middle">u1, 30</text><rect class="purple-soft" x="727" y="50" width="138" height="34" rx="6"/><text class="text mono" x="796" y="72" font-size="15" font-weight="600" text-anchor="middle">u1, HK</text>
+  <rect class="purple-soft" x="585" y="92" width="130" height="34" rx="6"/><text class="text mono" x="650" y="114" font-size="15" font-weight="600" text-anchor="middle">u2, 80</text><rect class="purple-soft" x="727" y="92" width="138" height="34" rx="6"/><text class="text mono" x="796" y="114" font-size="15" font-weight="600" text-anchor="middle">u2, LDN</text>
+  <rect class="hole" x="585" y="140" width="130" height="34" rx="6"/><text class="muted mono" x="650" y="162" font-size="15" font-weight="400" text-anchor="middle">u9, 5</text><rect class="hole" x="727" y="140" width="138" height="34" rx="6"/><text class="muted mono" x="796" y="162" font-size="15" font-weight="400" text-anchor="middle">None</text>
+  <text class="muted sans" x="725" y="199" font-size="15" font-weight="400" text-anchor="middle">only with how="left"</text>
+</svg>

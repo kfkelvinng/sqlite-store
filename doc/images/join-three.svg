@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="190" viewBox="0 0 900 190" role="img" aria-labelledby="title desc">
+  <title id="title">Each @ adds one more item to the result</title>
+  <desc id="desc">The order of user u1 for 30 matches the user u1 in HK, who matches the note stored under the key u1. The result is one order, user and note.</desc>
+  <style>
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .bg { fill: #ffffff; }
+    .card { fill: #f6f8fa; stroke: #d0d7de; }
+    .tile { fill: #ffffff; stroke: #d0d7de; }
+    .text { fill: #1f2328; }
+    .blue { fill: #0969da; } .blue-s { stroke: #0969da; } .blue-hit { fill: #ddf4ff; }
+    .purple { fill: #8250df; } .purple-s { stroke: #8250df; } .purple-soft { fill: #dcc5ff; } .purple-bg { fill: #f3e8ff; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .tile { fill: #0d1117; stroke: #3d444d; }
+      .text { fill: #e6edf3; }
+      .blue { fill: #4493f8; } .blue-s { stroke: #4493f8; } .blue-hit { fill: #132b4a; }
+      .purple { fill: #a371f7; } .purple-s { stroke: #a371f7; } .purple-soft { fill: #4b3285; } .purple-bg { fill: #2b2046; }
+    }
+  </style>
+  <rect class="bg" width="900" height="190" rx="12"/>
+  <rect class="card" x="1" y="1" width="898" height="188" rx="11"/>
+  <text class="purple mono" x="130" y="34" font-size="17" font-weight="700" text-anchor="middle">orders</text>
+  <text class="purple mono" x="450" y="34" font-size="17" font-weight="700" text-anchor="middle">users</text>
+  <text class="blue mono" x="770" y="34" font-size="17" font-weight="700" text-anchor="middle">notes</text>
+  <text class="text mono" x="290" y="34" font-size="20" font-weight="700" text-anchor="middle">@</text>
+  <text class="text mono" x="610" y="34" font-size="20" font-weight="700" text-anchor="middle">@</text>
+  <rect class="tile" x="40" y="46" width="180" height="68" rx="8"/><path class="purple-soft" d="M40 54 a8 8 0 0 1 8 -8 h164 a8 8 0 0 1 8 8 v26 h-180 z"/><rect class="purple-bg" x="41" y="80" width="178" height="33"/><rect class="purple" x="40" y="80" width="4" height="33"/><text class="text mono" x="53" y="69.12" font-size="15" font-weight="700" text-anchor="start">total</text><text class="text mono" x="53" y="103.12" font-size="15" font-weight="600" text-anchor="start">30</text><text class="text mono" x="143" y="69.12" font-size="15" font-weight="700" text-anchor="start">user</text><text class="text mono" x="143" y="103.12" font-size="15" font-weight="600" text-anchor="start">u1</text>
+  <path class="purple-s" d="M224 97 L356 97" fill="none" stroke-width="3" stroke-linecap="round"/>
+  <rect class="tile" x="360" y="46" width="180" height="68" rx="8"/><path class="purple-soft" d="M360 54 a8 8 0 0 1 8 -8 h164 a8 8 0 0 1 8 8 v26 h-180 z"/><rect class="purple-bg" x="361" y="80" width="178" height="33"/><rect class="purple" x="360" y="80" width="4" height="33"/><text class="text mono" x="373" y="69.12" font-size="15" font-weight="700" text-anchor="start">uid</text><text class="text mono" x="373" y="103.12" font-size="15" font-weight="600" text-anchor="start">u1</text><text class="text mono" x="453" y="69.12" font-size="15" font-weight="700" text-anchor="start">city</text><text class="text mono" x="453" y="103.12" font-size="15" font-weight="600" text-anchor="start">HK</text>
+  <path class="blue-s" d="M544 97 L666 97" fill="none" stroke-width="3" stroke-linecap="round"/>
+  <rect class="blue-hit blue-s" x="670" y="58" width="200" height="56" rx="8"/>
+  <text class="text mono" x="684" y="91" font-size="15" font-weight="700" text-anchor="start">"u1"</text>
+  <g class="blue-s" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M728 86 L748 86"/><path d="M741.4 79.9 L748 86 L741.4 92.1"/></g>
+  <text class="text mono" x="756" y="91" font-size="15" font-weight="600" text-anchor="start">pays late</text>
+  <text class="text mono" x="290" y="82" font-size="15" font-weight="700" text-anchor="middle">==</text>
+  <text class="text mono" x="605" y="82" font-size="15" font-weight="700" text-anchor="middle">==</text>
+  <rect class="tile" x="190" y="136" width="520" height="38" rx="8"/>
+  <text xml:space="preserve" class="text mono" x="450" y="161" font-size="16" font-weight="700" text-anchor="middle">30     HK     ['pays late']</text>
+</svg>

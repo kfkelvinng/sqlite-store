@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="226" viewBox="0 0 900 226" role="img" aria-labelledby="title desc">
+  <title id="title">Query, update and delete rows with expressions</title>
+  <desc id="desc">t[(t.x &gt; t.y) &amp; (t.x &gt; 3)] matches the row where x is 5 and y is 2. t[t.x &gt; 4].checked = True adds a checked column and sets it on the rows where x is 5 and 7. del t[t.y &gt; 8] deletes the row where y is 9.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .bg { fill: #ffffff; }
+    .card { fill: #f6f8fa; stroke: #d0d7de; }
+    .tile { fill: #ffffff; stroke: #d0d7de; }
+    .text { fill: #1f2328; }
+    .muted { fill: #59636e; }
+    .purple { fill: #8250df; } .purple-soft { fill: #dcc5ff; } .purple-bg { fill: #f3e8ff; }
+    .red-s { stroke: #cf222e; }
+    @media (prefers-color-scheme: dark) {
+      .red-s { stroke: #f85149; }
+      .bg { fill: #0d1117; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .tile { fill: #0d1117; stroke: #3d444d; }
+      .text { fill: #e6edf3; }
+      .muted { fill: #9198a1; }
+      .purple { fill: #a371f7; } .purple-soft { fill: #4b3285; } .purple-bg { fill: #2b2046; }
+    }
+  </style>
+  <rect class="bg" width="900" height="226" rx="12"/>
+  <rect class="card" x="1" y="1" width="898" height="224" rx="11"/>
+  <text class="purple sans" x="150" y="32" font-size="17" font-weight="700" text-anchor="middle">Query</text>
+  <rect class="purple-bg" x="26.98" y="44" width="246.04" height="32" rx="6"/><text class="text mono" x="150" y="65.5" font-size="14" font-weight="600" text-anchor="middle">t[(t.x &gt; t.y) &amp; (t.x &gt; 3)]</text>
+  <rect class="tile" x="71" y="92" width="158" height="120" rx="8"/><path class="purple-soft" d="M71 100 a8 8 0 0 1 8 -8 h142 a8 8 0 0 1 8 8 v22 h-158 z"/><rect class="purple-bg" x="72" y="122" width="156" height="29"/><rect class="purple" x="71" y="122" width="4" height="29"/><text class="text mono" x="84" y="112.4" font-size="15" font-weight="700" text-anchor="start">x</text><text class="text mono" x="84" y="142.4" font-size="15" font-weight="600" text-anchor="start">5</text><text class="muted mono" x="84" y="172.4" font-size="15" font-weight="400" text-anchor="start">1</text><text class="muted mono" x="84" y="202.4" font-size="15" font-weight="400" text-anchor="start">7</text><text class="text mono" x="126" y="112.4" font-size="15" font-weight="700" text-anchor="start">y</text><text class="text mono" x="126" y="142.4" font-size="15" font-weight="600" text-anchor="start">2</text><text class="muted mono" x="126" y="172.4" font-size="15" font-weight="400" text-anchor="start">9</text><text class="muted mono" x="126" y="202.4" font-size="15" font-weight="400" text-anchor="start">–</text><text class="text mono" x="168" y="112.4" font-size="15" font-weight="700" text-anchor="start">label</text><text class="text mono" x="168" y="142.4" font-size="15" font-weight="600" text-anchor="start">–</text><text class="muted mono" x="168" y="172.4" font-size="15" font-weight="400" text-anchor="start">–</text><text class="muted mono" x="168" y="202.4" font-size="15" font-weight="400" text-anchor="start">"a"</text>
+  <text class="purple sans" x="450" y="32" font-size="17" font-weight="700" text-anchor="middle">Update</text>
+  <rect class="purple-bg" x="331.25" y="44" width="237.5" height="32" rx="6"/><text class="text mono" x="450" y="65.5" font-size="14" font-weight="600" text-anchor="middle">t[t.x &gt; 4].checked = True</text>
+  <rect class="tile" x="325" y="92" width="250" height="120" rx="8"/><path class="purple-soft" d="M325 100 a8 8 0 0 1 8 -8 h234 a8 8 0 0 1 8 8 v22 h-250 z"/><text class="text mono" x="338" y="112.4" font-size="15" font-weight="700" text-anchor="start">x</text><text class="muted mono" x="338" y="142.4" font-size="15" font-weight="400" text-anchor="start">5</text><text class="muted mono" x="338" y="172.4" font-size="15" font-weight="400" text-anchor="start">1</text><text class="muted mono" x="338" y="202.4" font-size="15" font-weight="400" text-anchor="start">7</text><text class="text mono" x="380" y="112.4" font-size="15" font-weight="700" text-anchor="start">y</text><text class="muted mono" x="380" y="142.4" font-size="15" font-weight="400" text-anchor="start">2</text><text class="muted mono" x="380" y="172.4" font-size="15" font-weight="400" text-anchor="start">9</text><text class="muted mono" x="380" y="202.4" font-size="15" font-weight="400" text-anchor="start">–</text><text class="text mono" x="422" y="112.4" font-size="15" font-weight="700" text-anchor="start">label</text><text class="muted mono" x="422" y="142.4" font-size="15" font-weight="400" text-anchor="start">–</text><text class="muted mono" x="422" y="172.4" font-size="15" font-weight="400" text-anchor="start">–</text><text class="muted mono" x="422" y="202.4" font-size="15" font-weight="400" text-anchor="start">"a"</text><rect class="purple-bg" x="483" y="122" width="91" height="89"/><text class="text mono" x="496" y="112.4" font-size="15" font-weight="700" text-anchor="start">checked</text><text class="text mono" x="496" y="142.4" font-size="15" font-weight="600" text-anchor="start">True</text><text class="text mono" x="496" y="172.4" font-size="15" font-weight="600" text-anchor="start">–</text><text class="text mono" x="496" y="202.4" font-size="15" font-weight="600" text-anchor="start">True</text>
+  <text class="purple sans" x="750" y="32" font-size="17" font-weight="700" text-anchor="middle">Delete</text>
+  <rect class="purple-bg" x="678.22" y="44" width="143.56" height="32" rx="6"/><text class="text mono" x="750" y="65.5" font-size="14" font-weight="600" text-anchor="middle">del t[t.y &gt; 8]</text>
+  <rect class="tile" x="690" y="92" width="120" height="120" rx="8"/><path class="purple-soft" d="M690 100 a8 8 0 0 1 8 -8 h104 a8 8 0 0 1 8 8 v22 h-120 z"/><text class="text mono" x="703" y="112.4" font-size="15" font-weight="700" text-anchor="start">x</text><text class="muted mono" x="703" y="142.4" font-size="15" font-weight="400" text-anchor="start">5</text><text class="muted mono" x="703" y="172.4" font-size="15" font-weight="400" text-anchor="start">1</text><text class="muted mono" x="703" y="202.4" font-size="15" font-weight="400" text-anchor="start">7</text><text class="text mono" x="763" y="112.4" font-size="15" font-weight="700" text-anchor="start">y</text><text class="muted mono" x="763" y="142.4" font-size="15" font-weight="400" text-anchor="start">2</text><text class="muted mono" x="763" y="172.4" font-size="15" font-weight="400" text-anchor="start">9</text><text class="muted mono" x="763" y="202.4" font-size="15" font-weight="400" text-anchor="start">–</text><path class="red-s" d="M698 167 L802 167" fill="none" stroke-width="2.5" stroke-linecap="round"/>
+</svg>

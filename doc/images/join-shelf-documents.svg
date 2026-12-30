@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="216" viewBox="0 0 900 216" role="img" aria-labelledby="title desc">
+  <title id="title">Join a table to a shelf by key, or to documents by field</title>
+  <desc id="desc">Left: the hit on /home matches the page stored under that key, and the hit on /new has nothing stored yet. Right: the login by ann@example.com matches the document whose email field is the same.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .bg { fill: #ffffff; }
+    .card { fill: #f6f8fa; stroke: #d0d7de; }
+    .tile { fill: #ffffff; stroke: #d0d7de; }
+    .line { fill: #c4ccd5; }
+    .text { fill: #1f2328; }
+    .muted { fill: #59636e; }
+    .gray-s { stroke: #c4ccd5; }
+    .blue { fill: #0969da; } .blue-s { stroke: #0969da; } .blue-hit { fill: #ddf4ff; }
+    .green { fill: #1a7f37; } .green-s { stroke: #1a7f37; } .green-soft { fill: #aceebb; }
+    .purple { fill: #8250df; } .purple-soft { fill: #dcc5ff; } .purple-bg { fill: #f3e8ff; }
+    .hole { fill: none; stroke: #8b949e; stroke-dasharray: 5 5; stroke-width: 2; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .tile { fill: #0d1117; stroke: #3d444d; }
+      .line { fill: #4a525c; }
+      .text { fill: #e6edf3; }
+      .muted { fill: #9198a1; }
+      .gray-s { stroke: #4a525c; }
+      .blue { fill: #4493f8; } .blue-s { stroke: #4493f8; } .blue-hit { fill: #132b4a; }
+      .green { fill: #3fb950; } .green-s { stroke: #3fb950; } .green-soft { fill: #1b5e2b; }
+      .purple { fill: #a371f7; } .purple-soft { fill: #4b3285; } .purple-bg { fill: #2b2046; }
+    }
+  </style>
+  <rect class="bg" width="900" height="216" rx="12"/>
+  <rect class="card" x="1" y="1" width="898" height="214" rx="11"/>
+  <text class="purple mono" x="110" y="34" font-size="17" font-weight="700" text-anchor="middle">hits</text>
+  <text class="blue mono" x="355" y="34" font-size="17" font-weight="700" text-anchor="middle">pages</text>
+  <rect class="tile" x="30" y="46" width="160" height="138" rx="8"/><path class="purple-soft" d="M30 54 a8 8 0 0 1 8 -8 h144 a8 8 0 0 1 8 8 v38 h-160 z"/><rect class="purple-bg" x="31" y="92" width="158" height="45"/><rect class="purple" x="30" y="92" width="4" height="45"/><text class="text mono" x="43" y="77.28" font-size="15" font-weight="700" text-anchor="start">url</text><text class="text mono" x="43" y="123.28" font-size="15" font-weight="600" text-anchor="start">/home</text><text class="muted mono" x="43" y="169.28" font-size="15" font-weight="400" text-anchor="start">/new</text><text class="text mono" x="133" y="77.28" font-size="15" font-weight="700" text-anchor="start">ms</text><text class="text mono" x="133" y="123.28" font-size="15" font-weight="600" text-anchor="start">12</text><text class="muted mono" x="133" y="169.28" font-size="15" font-weight="400" text-anchor="start">340</text>
+  <path class="blue-s" d="M194 115 L288 115" fill="none" stroke-width="3" stroke-linecap="round"/>
+  <path class="gray-s" d="M194 161 L288 161" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="4 6"/>
+  <text class="text mono" x="241" y="105" font-size="14" font-weight="600" text-anchor="middle">key</text>
+  <rect class="blue-hit blue-s" x="292" y="92" width="126" height="46" rx="6"/><text class="text mono" x="302" y="120" font-size="15" font-weight="600" text-anchor="start">"/home"</text><rect class="tile" x="376" y="97" width="34" height="36" rx="5"/><rect class="blue" x="384" y="106" width="17" height="6" rx="2"/><rect class="line" x="384" y="119" width="18" height="4" rx="2"/>
+  <rect class="hole" x="292" y="144" width="126" height="40" rx="6"/>
+  <text class="text sans" x="355" y="169" font-size="15" font-weight="600" text-anchor="middle">still to do</text>
+  <path class="gray-s" d="M450 24 L450 192" fill="none" stroke-width="2" stroke-linecap="round"/>
+  <text class="purple mono" x="560" y="34" font-size="17" font-weight="700" text-anchor="middle">logins</text>
+  <text class="green mono" x="770" y="34" font-size="17" font-weight="700" text-anchor="middle">people</text>
+  <rect class="tile" x="474" y="46" width="172" height="92" rx="8"/><path class="purple-soft" d="M474 54 a8 8 0 0 1 8 -8 h156 a8 8 0 0 1 8 8 v38 h-172 z"/><rect class="purple-bg" x="475" y="92" width="170" height="45"/><rect class="purple" x="474" y="92" width="4" height="45"/><text class="text mono" x="487" y="77.28" font-size="15" font-weight="700" text-anchor="start">email</text><text class="text mono" x="487" y="123.28" font-size="15" font-weight="600" text-anchor="start">ann@…</text><text class="text mono" x="609" y="77.28" font-size="15" font-weight="700" text-anchor="start">day</text><text class="text mono" x="609" y="123.28" font-size="15" font-weight="600" text-anchor="start">1</text>
+  <path class="green-s" d="M650 115 L684 115" fill="none" stroke-width="3" stroke-linecap="round"/>
+  <rect class="tile" x="688" y="52" width="184" height="128" rx="8"/><text class="green mono" x="702" y="78" font-size="16" font-weight="700" text-anchor="start">"p1"</text><rect class="green-soft" x="696" y="96" width="168" height="32" rx="5"/><text class="text mono" x="704" y="117" font-size="15" font-weight="700" text-anchor="start">email: ann@…</text><text class="text mono" x="704" y="154" font-size="14.5" font-weight="400" text-anchor="start">address.city: HK</text>
+</svg>

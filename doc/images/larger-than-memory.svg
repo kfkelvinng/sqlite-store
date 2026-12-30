@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="226" viewBox="0 0 900 226" role="img" aria-labelledby="title desc">
+  <title id="title">Loops load one value at a time</title>
+  <desc id="desc">1,000 pages stay on disk. The loop holds one page in memory at a time, and appends its word count to a table. SQLite sorts the counts: page-27 has 999, page-54 has 998, page-81 has 997.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .bg { fill: #ffffff; }
+    .card { fill: #f6f8fa; stroke: #d0d7de; }
+    .tile { fill: #ffffff; stroke: #d0d7de; }
+    .lid { fill: #ffffff; stroke: #d0d7de; }
+    .line { fill: #c4ccd5; }
+    .text { fill: #1f2328; }
+    .blue { fill: #0969da; } .blue-s { stroke: #0969da; } .blue-hit { fill: #ddf4ff; }
+    .purple { fill: #8250df; } .purple-s { stroke: #8250df; }
+    .hole { fill: none; stroke: #8b949e; stroke-dasharray: 5 5; stroke-width: 2; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .tile { fill: #0d1117; stroke: #3d444d; }
+      .lid { fill: #0d1117; stroke: #3d444d; }
+      .line { fill: #4a525c; }
+      .text { fill: #e6edf3; }
+      .blue { fill: #4493f8; } .blue-s { stroke: #4493f8; } .blue-hit { fill: #132b4a; }
+      .purple { fill: #a371f7; } .purple-s { stroke: #a371f7; }
+    }
+  </style>
+  <rect class="bg" width="900" height="226" rx="12"/>
+  <rect class="card" x="1" y="1" width="898" height="224" rx="11"/>
+  <text class="text sans" x="165" y="34" font-size="16" font-weight="600" text-anchor="middle">On disk: 1,000 pages</text>
+  <path class="blue-hit blue-s" stroke-width="2" d="M35 60 v132 a130 12 0 0 0 260 0 v-132 z"/><ellipse class="lid blue-s" stroke-width="2" cx="165" cy="60" rx="130" ry="12"/>
+  <rect class="tile" x="57" y="84" width="46" height="58" rx="5"/><rect class="line" x="65" y="93" width="23" height="6" rx="2"/><rect class="line" x="65" y="106" width="30" height="4" rx="2"/><rect class="line" x="65" y="115" width="30" height="4" rx="2"/><rect class="line" x="65" y="124" width="30" height="4" rx="2"/><rect class="line" x="65" y="133" width="30" height="4" rx="2"/>
+  <rect class="tile" x="67" y="84" width="46" height="58" rx="5"/><rect class="line" x="75" y="93" width="23" height="6" rx="2"/><rect class="line" x="75" y="106" width="30" height="4" rx="2"/><rect class="line" x="75" y="115" width="30" height="4" rx="2"/><rect class="line" x="75" y="124" width="30" height="4" rx="2"/><rect class="line" x="75" y="133" width="30" height="4" rx="2"/>
+  <rect class="tile" x="77" y="84" width="46" height="58" rx="5"/><rect class="line" x="85" y="93" width="23" height="6" rx="2"/><rect class="line" x="85" y="106" width="30" height="4" rx="2"/><rect class="line" x="85" y="115" width="30" height="4" rx="2"/><rect class="line" x="85" y="124" width="30" height="4" rx="2"/><rect class="line" x="85" y="133" width="30" height="4" rx="2"/>
+  <rect class="tile" x="87" y="84" width="46" height="58" rx="5"/><rect class="line" x="95" y="93" width="23" height="6" rx="2"/><rect class="line" x="95" y="106" width="30" height="4" rx="2"/><rect class="line" x="95" y="115" width="30" height="4" rx="2"/><rect class="line" x="95" y="124" width="30" height="4" rx="2"/><rect class="line" x="95" y="133" width="30" height="4" rx="2"/>
+  <rect class="tile" x="97" y="84" width="46" height="58" rx="5"/><rect class="line" x="105" y="93" width="23" height="6" rx="2"/><rect class="line" x="105" y="106" width="30" height="4" rx="2"/><rect class="line" x="105" y="115" width="30" height="4" rx="2"/><rect class="line" x="105" y="124" width="30" height="4" rx="2"/><rect class="line" x="105" y="133" width="30" height="4" rx="2"/>
+  <rect class="tile" x="107" y="84" width="46" height="58" rx="5"/><rect class="line" x="115" y="93" width="23" height="6" rx="2"/><rect class="line" x="115" y="106" width="30" height="4" rx="2"/><rect class="line" x="115" y="115" width="30" height="4" rx="2"/><rect class="line" x="115" y="124" width="30" height="4" rx="2"/><rect class="line" x="115" y="133" width="30" height="4" rx="2"/>
+  <rect class="tile" x="117" y="84" width="46" height="58" rx="5"/><rect class="line" x="125" y="93" width="23" height="6" rx="2"/><rect class="line" x="125" y="106" width="30" height="4" rx="2"/><rect class="line" x="125" y="115" width="30" height="4" rx="2"/><rect class="line" x="125" y="124" width="30" height="4" rx="2"/><rect class="line" x="125" y="133" width="30" height="4" rx="2"/>
+  <rect class="tile" x="127" y="84" width="46" height="58" rx="5"/><rect class="line" x="135" y="93" width="23" height="6" rx="2"/><rect class="line" x="135" y="106" width="30" height="4" rx="2"/><rect class="line" x="135" y="115" width="30" height="4" rx="2"/><rect class="line" x="135" y="124" width="30" height="4" rx="2"/><rect class="line" x="135" y="133" width="30" height="4" rx="2"/>
+  <rect class="tile" x="137" y="84" width="46" height="58" rx="5"/><rect class="line" x="145" y="93" width="23" height="6" rx="2"/><rect class="line" x="145" y="106" width="30" height="4" rx="2"/><rect class="line" x="145" y="115" width="30" height="4" rx="2"/><rect class="line" x="145" y="124" width="30" height="4" rx="2"/><rect class="line" x="145" y="133" width="30" height="4" rx="2"/>
+  <rect class="tile" x="147" y="84" width="46" height="58" rx="5"/><rect class="line" x="155" y="93" width="23" height="6" rx="2"/><rect class="line" x="155" y="106" width="30" height="4" rx="2"/><rect class="line" x="155" y="115" width="30" height="4" rx="2"/><rect class="line" x="155" y="124" width="30" height="4" rx="2"/><rect class="line" x="155" y="133" width="30" height="4" rx="2"/>
+  <rect class="tile" x="157" y="84" width="46" height="58" rx="5"/><rect class="line" x="165" y="93" width="23" height="6" rx="2"/><rect class="line" x="165" y="106" width="30" height="4" rx="2"/><rect class="line" x="165" y="115" width="30" height="4" rx="2"/><rect class="line" x="165" y="124" width="30" height="4" rx="2"/><rect class="line" x="165" y="133" width="30" height="4" rx="2"/>
+  <rect class="tile" x="167" y="84" width="46" height="58" rx="5"/><rect class="line" x="175" y="93" width="23" height="6" rx="2"/><rect class="line" x="175" y="106" width="30" height="4" rx="2"/><rect class="line" x="175" y="115" width="30" height="4" rx="2"/><rect class="line" x="175" y="124" width="30" height="4" rx="2"/><rect class="line" x="175" y="133" width="30" height="4" rx="2"/>
+  <rect class="tile" x="177" y="84" width="46" height="58" rx="5"/><rect class="line" x="185" y="93" width="23" height="6" rx="2"/><rect class="line" x="185" y="106" width="30" height="4" rx="2"/><rect class="line" x="185" y="115" width="30" height="4" rx="2"/><rect class="line" x="185" y="124" width="30" height="4" rx="2"/><rect class="line" x="185" y="133" width="30" height="4" rx="2"/>
+  <rect class="tile" x="187" y="84" width="46" height="58" rx="5"/><rect class="line" x="195" y="93" width="23" height="6" rx="2"/><rect class="line" x="195" y="106" width="30" height="4" rx="2"/><rect class="line" x="195" y="115" width="30" height="4" rx="2"/><rect class="line" x="195" y="124" width="30" height="4" rx="2"/><rect class="line" x="195" y="133" width="30" height="4" rx="2"/>
+  <rect class="tile" x="197" y="84" width="46" height="58" rx="5"/><rect class="line" x="205" y="93" width="23" height="6" rx="2"/><rect class="line" x="205" y="106" width="30" height="4" rx="2"/><rect class="line" x="205" y="115" width="30" height="4" rx="2"/><rect class="line" x="205" y="124" width="30" height="4" rx="2"/><rect class="line" x="205" y="133" width="30" height="4" rx="2"/>
+  <rect class="tile" x="207" y="84" width="46" height="58" rx="5"/><rect class="line" x="215" y="93" width="23" height="6" rx="2"/><rect class="line" x="215" y="106" width="30" height="4" rx="2"/><rect class="line" x="215" y="115" width="30" height="4" rx="2"/><rect class="line" x="215" y="124" width="30" height="4" rx="2"/><rect class="line" x="215" y="133" width="30" height="4" rx="2"/>
+  <rect class="tile" x="217" y="84" width="46" height="58" rx="5"/><rect class="line" x="225" y="93" width="23" height="6" rx="2"/><rect class="line" x="225" y="106" width="30" height="4" rx="2"/><rect class="line" x="225" y="115" width="30" height="4" rx="2"/><rect class="line" x="225" y="124" width="30" height="4" rx="2"/><rect class="line" x="225" y="133" width="30" height="4" rx="2"/>
+  <rect class="tile" x="227" y="84" width="46" height="58" rx="5"/><rect class="blue" x="235" y="93" width="23" height="6" rx="2"/><rect class="line" x="235" y="106" width="30" height="4" rx="2"/><rect class="line" x="235" y="115" width="30" height="4" rx="2"/><rect class="line" x="235" y="124" width="30" height="4" rx="2"/><rect class="line" x="235" y="133" width="30" height="4" rx="2"/>
+  <text class="blue mono" x="165" y="172" font-size="16" font-weight="700" text-anchor="middle">pages</text>
+  <g class="blue-s" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M306 126 L376 126"/><path d="M369.4 119.9 L376 126 L369.4 132.1"/></g>
+  <text class="text sans" x="450" y="34" font-size="16" font-weight="600" text-anchor="middle">In memory: one page</text>
+  <rect class="hole" x="390" y="52" width="120" height="148" rx="10"/>
+  <rect class="tile" x="416" y="72" width="68" height="82" rx="5"/><rect class="blue" x="424" y="81" width="34" height="6" rx="2"/><rect class="line" x="424" y="94" width="52" height="4" rx="2"/><rect class="line" x="424" y="103" width="52" height="4" rx="2"/><rect class="line" x="424" y="112" width="52" height="4" rx="2"/><rect class="line" x="424" y="121" width="52" height="4" rx="2"/><rect class="line" x="424" y="130" width="52" height="4" rx="2"/><rect class="line" x="424" y="139" width="52" height="4" rx="2"/>
+  <text class="text mono" x="450" y="184" font-size="15" font-weight="600" text-anchor="middle">page-27</text>
+  <g class="purple-s" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M524 126 L594 126"/><path d="M587.4 119.9 L594 126 L587.4 132.1"/></g>
+  <text class="text sans" x="738" y="34" font-size="16" font-weight="600" text-anchor="middle">The three largest counts</text>
+  <rect class="tile" x="610" y="52" width="256" height="148" rx="8"/>
+  <text class="text mono" x="624" y="86" font-size="15" font-weight="600" text-anchor="start">page-27</text><rect class="purple" x="700" y="72" width="100" height="18" rx="4"/><text class="text mono" x="808" y="86" font-size="15" font-weight="700" text-anchor="start">999</text>
+  <text class="text mono" x="624" y="128" font-size="15" font-weight="600" text-anchor="start">page-54</text><rect class="purple" x="700" y="114" width="99.8999" height="18" rx="4"/><text class="text mono" x="808" y="128" font-size="15" font-weight="700" text-anchor="start">998</text>
+  <text class="text mono" x="624" y="170" font-size="15" font-weight="600" text-anchor="start">page-81</text><rect class="purple" x="700" y="156" width="99.7998" height="18" rx="4"/><text class="text mono" x="808" y="170" font-size="15" font-weight="700" text-anchor="start">997</text>
+</svg>

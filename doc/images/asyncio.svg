@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="210" viewBox="0 0 900 210" role="img" aria-labelledby="title desc">
+  <title id="title">The event loop keeps running while one thread does the database work</title>
+  <desc id="desc">Many tasks call db.run(add_visit, "/home"). The calls wait their turn for one thread, which runs them one by one and saves each, while the event loop keeps running.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .bg { fill: #ffffff; }
+    .card { fill: #f6f8fa; stroke: #d0d7de; }
+    .tile { fill: #ffffff; stroke: #d0d7de; }
+    .lid { fill: #ffffff; stroke: #d0d7de; }
+    .text { fill: #1f2328; }
+    .muted { fill: #59636e; }
+    .blue { fill: #0969da; } .blue-s { stroke: #0969da; } .blue-soft { fill: #b6dcff; } .blue-bg { fill: #ddf4ff; } .blue-hit { fill: #ddf4ff; }
+    .green { fill: #1a7f37; } .green-s { stroke: #1a7f37; }
+    .inv { fill: #ffffff; }
+    @media (prefers-color-scheme: dark) {
+      .inv { fill: #0d1117; }
+      .bg { fill: #0d1117; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .tile { fill: #0d1117; stroke: #3d444d; }
+      .lid { fill: #0d1117; stroke: #3d444d; }
+      .text { fill: #e6edf3; }
+      .muted { fill: #9198a1; }
+      .blue { fill: #4493f8; } .blue-s { stroke: #4493f8; } .blue-soft { fill: #1c4a80; } .blue-bg { fill: #132b4a; } .blue-hit { fill: #132b4a; }
+      .green { fill: #3fb950; } .green-s { stroke: #3fb950; }
+    }
+  </style>
+  <rect class="bg" width="900" height="210" rx="12"/>
+  <rect class="card" x="1" y="1" width="898" height="208" rx="11"/>
+  <text class="text sans" x="120" y="34" font-size="16" font-weight="600" text-anchor="middle">Event loop</text>
+  <path class="green-s" d="M148.0 67.5 A56 56 0 1 1 110.3 60.9" fill="none" stroke-width="5" stroke-linecap="round"/><path class="green" d="M123.3 59.9 l-14 -9 l-1 18 z"/>
+  <text class="text sans" x="120" y="112" font-size="15" font-weight="600" text-anchor="middle">keeps</text>
+  <text class="text sans" x="120" y="131" font-size="15" font-weight="600" text-anchor="middle">running</text>
+  <rect class="blue-bg" x="242.817" y="40" width="174.365" height="32" rx="6"/><text class="text mono" x="330" y="61.5" font-size="14.5" font-weight="600" text-anchor="middle">db.run(add_visit)</text>
+  <g class="blue-s" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M194 116 L262 116"/><path d="M255.4 109.9 L262 116 L255.4 122.1"/></g>
+  <rect class="blue-soft" x="276" y="96" width="32" height="40" rx="6"/><text class="text mono" x="292" y="122" font-size="16" font-weight="700" text-anchor="middle">4</text>
+  <rect class="blue-soft" x="314" y="96" width="32" height="40" rx="6"/><text class="text mono" x="330" y="122" font-size="16" font-weight="700" text-anchor="middle">3</text>
+  <rect class="blue-soft" x="352" y="96" width="32" height="40" rx="6"/><text class="text mono" x="368" y="122" font-size="16" font-weight="700" text-anchor="middle">2</text>
+  <rect class="blue" x="390" y="96" width="32" height="40" rx="6"/><text class="inv mono" x="406" y="122" font-size="16" font-weight="700" text-anchor="middle">1</text>
+  <text class="muted sans" x="350" y="164" font-size="15" font-weight="400" text-anchor="middle">calls wait their turn</text>
+  <g class="blue-s" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M436 116 L496 116"/><path d="M489.4 109.9 L496 116 L489.4 122.1"/></g>
+  <text class="text sans" x="580" y="34" font-size="16" font-weight="600" text-anchor="middle">Its own thread</text>
+  <rect class="tile" x="510" y="72" width="140" height="88" rx="8"/>
+  <text class="text mono" x="580" y="110" font-size="15.5" font-weight="700" text-anchor="middle">add_visit()</text>
+  <text class="muted sans" x="580" y="136" font-size="15" font-weight="400" text-anchor="middle">one at a time</text>
+  <g class="blue-s" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M664 116 L724 116"/><path d="M717.4 109.9 L724 116 L717.4 122.1"/></g>
+  <path class="blue-hit blue-s" stroke-width="2" d="M735 70 v92 a65 12 0 0 0 130 0 v-92 z"/><ellipse class="lid blue-s" stroke-width="2" cx="800" cy="70" rx="65" ry="12"/>
+  <text class="text mono" x="800" y="116" font-size="15.5" font-weight="600" text-anchor="middle">"/home"</text>
+  <text class="blue mono" x="800" y="146" font-size="22" font-weight="700" text-anchor="middle">101</text>
+  <text class="muted sans" x="800" y="196" font-size="15" font-weight="400" text-anchor="middle">saved after each call</text>
+</svg>

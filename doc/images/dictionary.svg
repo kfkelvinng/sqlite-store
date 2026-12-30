@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="226" viewBox="0 0 900 226" role="img" aria-labelledby="title desc">
+  <title id="title">A shared dictionary stores what values have in common once</title>
+  <desc id="desc">Without a dictionary, every record stores the words name, email and active again. After build_dictionary() they are stored once, and each record keeps only what is its own.</desc>
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .bg { fill: #ffffff; }
+    .card { fill: #f6f8fa; stroke: #d0d7de; }
+    .tile { fill: #ffffff; stroke: #d0d7de; }
+    .line { fill: #c4ccd5; }
+    .text { fill: #1f2328; }
+    .muted { fill: #59636e; }
+    .blue { fill: #0969da; } .blue-s { stroke: #0969da; } .blue-bg { fill: #ddf4ff; } .blue-hit { fill: #ddf4ff; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; }
+      .card { fill: #151b23; stroke: #3d444d; }
+      .tile { fill: #0d1117; stroke: #3d444d; }
+      .line { fill: #4a525c; }
+      .text { fill: #e6edf3; }
+      .muted { fill: #9198a1; }
+      .blue { fill: #4493f8; } .blue-s { stroke: #4493f8; } .blue-bg { fill: #132b4a; } .blue-hit { fill: #132b4a; }
+    }
+  </style>
+  <rect class="bg" width="900" height="226" rx="12"/>
+  <rect class="card" x="1" y="1" width="898" height="224" rx="11"/>
+  <text class="text sans" x="180" y="34" font-size="16" font-weight="600" text-anchor="middle">Each value on its own</text>
+  <rect class="tile" x="30" y="52" width="300" height="36" rx="6"/><rect class="line" x="36" y="58" width="42.4" height="24" rx="4"/><text class="text mono" x="40" y="75" font-size="14" font-weight="400" text-anchor="start">name</text><rect class="blue" x="92" y="62" width="36" height="16" rx="3"/><rect class="line" x="132" y="58" width="51" height="24" rx="4"/><text class="text mono" x="136" y="75" font-size="14" font-weight="400" text-anchor="start">email</text><rect class="blue" x="196" y="62" width="44" height="16" rx="3"/><rect class="line" x="244" y="58" width="59.6" height="24" rx="4"/><text class="text mono" x="248" y="75" font-size="14" font-weight="400" text-anchor="start">active</text><rect class="blue" x="314" y="62" width="8" height="16" rx="3"/>
+  <rect class="tile" x="30" y="96" width="300" height="36" rx="6"/><rect class="line" x="36" y="102" width="42.4" height="24" rx="4"/><text class="text mono" x="40" y="119" font-size="14" font-weight="400" text-anchor="start">name</text><rect class="blue" x="92" y="106" width="36" height="16" rx="3"/><rect class="line" x="132" y="102" width="51" height="24" rx="4"/><text class="text mono" x="136" y="119" font-size="14" font-weight="400" text-anchor="start">email</text><rect class="blue" x="196" y="106" width="44" height="16" rx="3"/><rect class="line" x="244" y="102" width="59.6" height="24" rx="4"/><text class="text mono" x="248" y="119" font-size="14" font-weight="400" text-anchor="start">active</text><rect class="blue" x="314" y="106" width="8" height="16" rx="3"/>
+  <rect class="tile" x="30" y="140" width="300" height="36" rx="6"/><rect class="line" x="36" y="146" width="42.4" height="24" rx="4"/><text class="text mono" x="40" y="163" font-size="14" font-weight="400" text-anchor="start">name</text><rect class="blue" x="92" y="150" width="36" height="16" rx="3"/><rect class="line" x="132" y="146" width="51" height="24" rx="4"/><text class="text mono" x="136" y="163" font-size="14" font-weight="400" text-anchor="start">email</text><rect class="blue" x="196" y="150" width="44" height="16" rx="3"/><rect class="line" x="244" y="146" width="59.6" height="24" rx="4"/><text class="text mono" x="248" y="163" font-size="14" font-weight="400" text-anchor="start">active</text><rect class="blue" x="314" y="150" width="8" height="16" rx="3"/>
+  <text class="muted sans" x="180" y="203" font-size="15" font-weight="400" text-anchor="middle">the same field names, every time</text>
+  <rect class="blue-bg" x="358.395" y="90" width="183.21" height="32" rx="6"/><text class="text mono" x="450" y="111.5" font-size="14.5" font-weight="600" text-anchor="middle">build_dictionary()</text>
+  <g class="blue-s" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M352 142 L548 142"/><path d="M541.4 135.9 L548 142 L541.4 148.1"/></g>
+  <text class="text sans" x="730" y="34" font-size="16" font-weight="600" text-anchor="middle">With a shared dictionary</text>
+  <rect class="blue-hit blue-s" x="570" y="52" width="130" height="124" rx="8"/>
+  <text class="muted sans" x="635" y="74" font-size="14" font-weight="400" text-anchor="middle">stored once</text>
+  <rect class="line" x="590" y="84" width="90" height="24" rx="4"/><text class="text mono" x="635" y="101" font-size="14" font-weight="400" text-anchor="middle">name</text>
+  <rect class="line" x="590" y="113" width="90" height="24" rx="4"/><text class="text mono" x="635" y="130" font-size="14" font-weight="400" text-anchor="middle">email</text>
+  <rect class="line" x="590" y="142" width="90" height="24" rx="4"/><text class="text mono" x="635" y="159" font-size="14" font-weight="400" text-anchor="middle">active</text>
+  <path class="blue-s" d="M702 70 L748 70" fill="none" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 4"/><rect class="tile" x="752" y="52" width="112" height="36" rx="6"/><rect class="blue" x="762" y="62" width="36" height="16" rx="3"/><rect class="blue" x="803" y="62" width="44" height="16" rx="3"/><rect class="blue" x="851" y="62" width="6" height="16" rx="3"/>
+  <path class="blue-s" d="M702 114 L748 114" fill="none" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 4"/><rect class="tile" x="752" y="96" width="112" height="36" rx="6"/><rect class="blue" x="762" y="106" width="36" height="16" rx="3"/><rect class="blue" x="803" y="106" width="44" height="16" rx="3"/><rect class="blue" x="851" y="106" width="6" height="16" rx="3"/>
+  <path class="blue-s" d="M702 158 L748 158" fill="none" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 4"/><rect class="tile" x="752" y="140" width="112" height="36" rx="6"/><rect class="blue" x="762" y="150" width="36" height="16" rx="3"/><rect class="blue" x="803" y="150" width="44" height="16" rx="3"/><rect class="blue" x="851" y="150" width="6" height="16" rx="3"/>
+  <text class="text sans" x="730" y="203" font-size="15" font-weight="600" text-anchor="middle">about 74% less space for small records</text>
+</svg>
