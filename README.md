@@ -390,6 +390,30 @@ with Connection() as conn:
 
 A filtered join on indexed columns is much faster than a Python loop. To read everything, a loop over a dict is faster. More in [table.md](doc/table.md#joins).
 
+**Shorter, with `@`.** `(a @ b)[condition]` gives the same pairs as `a.join(b, condition)`. It works with several tables, and with shelves and documents:
+
+```python
+from sqlite_shelve import Connection
+
+with Connection() as conn:
+    users, orders = conn.table("users"), conn.table("orders")
+    users.append(uid="u1", city="HK")
+    users.append(uid="u2", city="LDN")
+    orders.append(user="u1", total=30)
+    orders.append(user="u2", total=80)
+
+    sales = (orders @ users)[orders.user == users.uid]
+    for order, user in sales[users.city == "HK"]:
+        print(order["total"], user["city"])  # 30 HK
+
+    notes = conn.shelve("notes")  # any Python objects
+    notes["u1"] = ["pays late"]
+    for order, user, note in (orders @ users @ notes)[(orders.user == users.uid) & (users.uid == notes.key)]:
+        print(order["total"], user["city"], note)  # 30 HK ['pays late']
+```
+
+The condition says how the rows match, so using `orders @ users` without one raises `TypeError`. To keep rows with no match, use `join(..., how="left")`.
+
 ### See the SQL behind a query
 
 `explain()` shows the SQL a query runs and whether SQLite uses an index, without running it. `conn.trace()` records every statement a block of code runs.
