@@ -1,8 +1,8 @@
 # Proposal: share one connection between threads
 
-**Status: proposal, not built.** For [#65](https://github.com/kfkelvinng/sqlite-store/issues/65).
+**Status: proposal, not built.** For [#65](https://github.com/kfkelvinng/sqlite-store/issues/65). Updated for 0.8.1, after [`AsyncConnection`](asyncio.md) was added in [#72](https://github.com/kfkelvinng/sqlite-store/pull/72).
 
-Today, each thread needs its own `Connection`. This proposes making one `Connection` safe to share, by giving it a lock:
+Today, each thread needs its own `Connection`, or an asyncio program uses [`AsyncConnection`](#what-asyncconnection-changes). This proposes making one `Connection` safe to share, by giving it a lock:
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
@@ -21,6 +21,7 @@ Nothing has to be turned on, and existing code keeps working. The only new metho
 
 - [What goes wrong today](#what-goes-wrong-today)
 - [The options](#the-options)
+- [What AsyncConnection changes](#what-asyncconnection-changes)
 - [How the lock would work](#how-the-lock-would-work)
 - [What it would guarantee](#what-it-would-guarantee)
 - [What it costs](#what-it-costs)
@@ -38,21 +39,46 @@ SQLite itself is safe here: it was built with its own locking in both Pythons te
 
 **Values can also be lost with no error.** Deleting something that isn't there starts a transaction, finds nothing to delete, and rolls back to release SQLite's write lock. If another thread stores a value in between, the rollback discards it. With two threads storing values while a third called `clear()` on another, empty shelf, about 4,400 of 44,000 values were stored without an error and then missing. (Python was set to switch threads more often than usual, to make this show up within seconds.)
 
+**Still true in 0.8.1.** Repeating the first two tests three times each on Python 3.9 and 3.11, up to 180 of 480 rows and up to 4,992 of 8,000 values were missing. Two of the three `append()` runs on 3.9 lost nothing, so a program can seem fine for a while. A shorter version of the silent-loss test lost 9 of about 150,000 values on 3.11 and 1 of about 75,000 on 3.9, before errors stopped its threads.
+
 ## The options
 
-| | One lock on the connection | A hidden connection per thread | One background writer thread |
-|---|---|---|---|
-| Used by | – | [diskcache](https://github.com/grantjenks/python-diskcache) | [sqlitedict](https://github.com/piskvorky/sqlitedict) |
-| The example above | ✅ Works | ❌ `database is locked`: each thread's unflushed write blocks the others | ✅ Works |
-| `conn.flush()` in the main thread | ✅ Saves every thread's writes | ❌ Saves only its own | ✅ Saves everything, after waiting for the queue |
-| In-memory databases | ✅ | ❌ Each thread would see its own empty one | ✅ |
-| A write that fails | ✅ Raises where it happened | ✅ Raises where it happened | ❌ Raises later, somewhere else |
-| Reading what you just stored | ✅ | ✅ in the same thread | Has to wait for the queue |
-| Several threads reading from SQLite at once | ❌ They take turns | ✅ | ❌ They take turns |
+| | One lock on the connection | A hidden connection per thread | One background writer thread | One worker thread and `run()` |
+|---|---|---|---|---|
+| Used by | – | [diskcache](https://github.com/grantjenks/python-diskcache) | [sqlitedict](https://github.com/piskvorky/sqlitedict) | [`AsyncConnection`](asyncio.md), for asyncio |
+| The example above | ✅ Works | ❌ `database is locked`: each thread's unflushed write blocks the others | ✅ Works | Works once `fetch()` stores through `run()` |
+| `conn.flush()` in the main thread | ✅ Saves every thread's writes | ❌ Saves only its own | ✅ Saves everything, after waiting for the queue | Not needed: each `run()` saves by itself |
+| In-memory databases | ✅ | ❌ Each thread would see its own empty one | ✅ | ✅ |
+| A write that fails | ✅ Raises where it happened | ✅ Raises where it happened | ❌ Raises later, somewhere else | ✅ Raises where it happened, and undoes the whole function |
+| Reading what you just stored | ✅ | ✅ in the same thread | Has to wait for the queue | ✅ |
+| Steps that belong together | With `exclusive()` | ❌ | ❌ | ✅ Always |
+| Several threads reading from SQLite at once | ❌ They take turns | ✅ | ❌ They take turns | ❌ They take turns |
+| Several threads compressing at once | ✅ | ✅ | Depends on where it compresses | ❌ All on the worker thread |
 
-**Recommended: one lock.** It is the only one where code that looks right is right. A connection per thread works for diskcache because it saves every write at once. sqlite-store saves when you call `flush()`, which is what makes it fast at many small writes.
+**Recommended, if a connection is to be shared: one lock.** It is the only one where ordinary code such as `pages[url] = html` is right in any thread. A connection per thread works for diskcache because it saves every write at once. sqlite-store saves when you call `flush()`, which is what makes it fast at many small writes.
 
 A connection per thread stays available to anyone who opens one in each thread, as now. That is still the better choice for threads that mostly run long queries.
+
+## What AsyncConnection changes
+
+`AsyncConnection` was built after this proposal was first written. It answers the same problem for asyncio, without a lock: one thread owns the connection, and `await db.run(function)` does the work there.
+
+**The same design would work for threads.** In a test with a small version of it, 4 threads adding 1 to the same number 500 times each gave 2,000, and 8 threads calling `append()` with new columns lost none of 480 rows. But threads gain less from it than asyncio does. Storing the same 60 texts of 294 KB, saving after each one:
+
+| Threads | One worker thread and `run()` | A connection for each thread, as now |
+|---|---|---|
+| 1 | 1.26 s | 1.04 s |
+| 2 | 0.97 s | 0.52 s |
+| 4 | 0.97 s | **0.43 s** |
+
+Each `run()` also costs about 0.08 ms to hand over, against 0.017 ms to store a small value directly. (Python 3.11, on the PC used below. These texts aren't the ones in [What it costs](#what-it-costs), so don't compare the two tables.)
+
+**If the lock is built:**
+
+- **`AsyncConnection` stays as it is.** It uses one thread, so it doesn't need the lock, but would pay its small cost.
+- **`asyncio.to_thread()` with a shared connection would stop losing data.** `AsyncConnection` would still be the one to recommend, because each `run()` saves or undoes only its own work, while everything sharing a plain connection shares one transaction.
+- **The lock has to cover `AsyncConnection`'s rollback too.** It undoes a failed function directly on the SQLite connection.
+- **`exclusive()` and `run()` would differ.** Both keep steps together, but `run()` also saves them, or undoes them after an error. `exclusive()` does neither. See [decision 3](#decisions-to-make).
 
 ## How the lock would work
 
@@ -88,6 +114,8 @@ with conn.exclusive():       # other threads using conn wait here
 
 Measured on a prototype that passes all 374 existing tests on Python 3.9 and 3.11, and had no missing values or errors in any of the tests above. It adds 80 lines and removes 26.
 
+The prototype was made before 0.7.0. The compression formats, `AsyncConnection` and the change to how values are replaced ([#75](https://github.com/kfkelvinng/sqlite-store/pull/75)) came later, and there are now 461 tests, so it would have to be redone and measured again.
+
 Microseconds for each small value or row, in one thread:
 
 | Operation | Today | With the lock |
@@ -115,8 +143,9 @@ Measured on one Windows PC with 12 logical cores, best of several runs. Not test
 
 ## Decisions to make
 
-1. **Always on?** Recommended: yes. An option such as `Connection(path, threads=True)` would save a few microseconds for others, but people would find out they needed it by losing data.
-2. **Is `exclusive()` the right name?** `conn.lock()` is shorter, but suggests that it locks the file.
-3. **Fix the silent loss first?** Sharing a connection isn't supported today, so it could wait for the lock, which fixes it. Recommended: do it all in one PR.
+1. **Is it still needed?** The docs now say that it's safe when each thread opens its own connection ([#69](https://github.com/kfkelvinng/sqlite-store/pull/69)), and asyncio has `AsyncConnection`. What's left is sharing one connection, or an in-memory store, between threads. Recommended: wait until someone needs that, because every program would pay for the lock.
+2. **Always on?** Recommended: yes. An option such as `Connection(path, threads=True)` would save a few microseconds for others, but people would find out they needed it by losing data.
+3. **Is `exclusive()` the right name, and should it save?** `conn.lock()` is shorter, but suggests that it locks the file. Saving at the end and undoing after an error would match `run()`, but it would also save or undo what other threads have written and not yet flushed. Recommended: keep the name, and don't save.
+4. **Fix the silent loss first?** Sharing a connection isn't supported today, so it could wait for the lock, which fixes it. Recommended: do it all in one PR.
 
-If you agree, that PR would add the lock, `exclusive()`, tests for each case above, and change the ❌ for "Safe with several threads" in the README and [COMPARISON.md](../COMPARISON.md).
+If you agree, that PR would add the lock, `exclusive()`, tests for each case above, and change "✅ With one connection per thread" to "✅" in the README and [COMPARISON.md](../COMPARISON.md). It would also update the advice on threads in [reference.md](reference.md#limitations) and [asyncio.md](asyncio.md#things-to-watch).
