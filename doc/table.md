@@ -248,6 +248,7 @@ In a plan, `SEARCH ... USING INDEX` reads only the matching rows, and `SCAN` rea
 ## Things to watch
 
 - **Parentheses.** `t[t.x > t.y & t.x > 3]` raises `TypeError`, because Python reads it as the chained comparison `t.x > (t.y & t.x) > 3`. Write `t[(t.x > t.y) & (t.x > 3)]`. Python's `and`, `or` and `not` raise the same error; use `&`, `|` and `~`.
+- **Use only the table's own columns.** `orders[orders.user == users.uid]` raises `ValueError`, because `orders[...]` reads one table. Use a [join](#joins) to match two. Up to 0.8.1, the other table's columns counted as missing with no error, so `del orders[users.uid == None]` deleted every row.
 - **Missing values match nothing.** A comparison involving `None` is neither true nor false in SQL, so a row without `y` is in neither `t[t.y > 3]` nor `t[~(t.y > 3)]`. Use `isnull()` to find those rows.
 - **Booleans come back as integers.** `True` is stored and read back as `1`.
 - **`list(sel)` counts first.** Python's `list()` asks for `len()` before reading the rows, so it runs a `SELECT COUNT(*)` as well. `list(iter(sel))` and `for row in sel` run only the `SELECT`.

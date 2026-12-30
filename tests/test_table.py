@@ -553,3 +553,38 @@ def test_bad_order_by(nums):
         nums[1].order_by()
     with pytest.raises(TypeError, match="column name"):
         nums[1].order_by(3)
+
+
+@pytest.mark.parametrize("use", [
+    lambda orders, users: orders[orders.user == users.uid],
+    lambda orders, users: orders[users.uid == None],  # noqa: E711
+    lambda orders, users: orders[(orders.total > 1) & ~(users.uid.isin(["u1"]))],
+    lambda orders, users: orders[orders.total > 1][users.uid == "u1"],
+    lambda orders, users: orders.limit(1)[users.uid == "u1"],
+    lambda orders, users: orders.order_by(users.uid),
+    lambda orders, users: orders[orders.total > 1].order_by("total", users["uid"]),
+    lambda orders, users: orders.sum(users.uid),
+    lambda orders, users: orders[orders.total > 1].max(orders.total + users.uid),
+    lambda orders, users: orders.__delitem__(users.uid == None),  # noqa: E711
+    lambda orders, users: orders.__setitem__(users.uid == None, {"total": 0}),  # noqa: E711
+    lambda orders, users: setattr(orders[users.id == 1], "total", 0),  # both tables have this column
+])
+def test_another_tables_column_is_refused(use):
+    with ss.Connection() as conn:
+        orders, users = conn.table("orders"), conn.table("users")
+        orders.extend([{"user": "u1", "total": 5}, {"user": "u2", "total": 7}])
+        users.append(uid="u1")
+        before = list(orders)
+        with pytest.raises(ValueError, match="belongs to the table 'users'.*join"):
+            use(orders, users)
+        assert list(orders) == before
+
+
+def test_another_object_for_the_same_table_works():
+    with ss.Connection() as conn:
+        a, b, c = conn.table("points"), conn.table("points"), conn.table("POINTS")
+        a.extend([{"x": 1}, {"x": 2}])
+        assert [r["x"] for r in a[b.x > 1]] == [r["x"] for r in a[c.x > 1]] == [2]
+        assert a.order_by(b.x, desc=True).max(c.x) == 2
+        del a[b.x == 1]
+        assert len(a) == 1
