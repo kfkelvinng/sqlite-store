@@ -332,7 +332,7 @@ with Connection() as conn:
 
 ### Join tables, shelves and documents
 
-`join()` matches the rows of two tables. Each result is a pair of rows:
+`(a @ b)[condition]` matches the rows of two tables. Each result is a pair of rows:
 
 ```python
 from sqlite_shelve import Connection
@@ -345,12 +345,13 @@ with Connection() as conn:
     orders.append(user="u2", total=80)
     orders.append(user="u9", total=5)
 
-    sales = orders.join(users, orders.user == users.uid)
+    sales = (orders @ users)[orders.user == users.uid]
     for order, user in sales[users.city == "HK"]:
         print(order["total"], user["city"])  # 30 HK
     print(list(sales.select(orders.total, users.city)))  # [(30, 'HK'), (80, 'LDN')]
 
-    # how="left" keeps rows with no match, paired with None
+    # join() does the same, and how="left" also keeps rows with no match, paired with None
+    sales = orders.join(users, orders.user == users.uid)
     everything = orders.join(users, orders.user == users.uid, how="left")
     print([order["user"] for order, user in everything if user is None])  # ['u9']
 
@@ -358,7 +359,9 @@ with Connection() as conn:
     orders.create_index("user")  # so filtered joins stay fast
 ```
 
-A table can also be joined to a shelf by its keys, or to documents by any field. The second item is then the stored value:
+The condition has to say how the rows match. Using `orders @ users` without one raises `TypeError`.
+
+**Shelves and documents.** A table can also be joined to a shelf by its keys, or to documents by any field. The second item is then the stored value:
 
 ```python
 from sqlite_shelve import Connection
@@ -370,7 +373,7 @@ with Connection() as conn:
     hits.append(url="/home", ms=12)
     hits.append(url="/new", ms=340)
 
-    for hit, page in hits.join(pages, hits.url == pages.key):
+    for hit, page in (hits @ pages)[hits.url == pages.key]:
         print(hit["ms"], page["html"])  # 12 <h1>Hi</h1>
 
     # rows with nothing stored yet: the work still to do
@@ -382,15 +385,13 @@ with Connection() as conn:
     logins = conn.table("logins")
     logins.append(email="ann@example.com", day=1)
 
-    seen = logins.join(people, logins.email == people.field("email"))
+    seen = (logins @ people)[logins.email == people.field("email")]
     for login, person in seen[people.field("address.city") == "HK"]:
         print(login["day"], person["address"]["city"])  # 1 HK
     print(list(seen.select(logins.day, people.key)))  # [(1, 'p1')]
 ```
 
-A filtered join on indexed columns is much faster than a Python loop. To read everything, a loop over a dict is faster. More in [table.md](doc/table.md#joins).
-
-**Shorter, with `@`.** `(a @ b)[condition]` gives the same pairs as `a.join(b, condition)`. It works with several tables, and with shelves and documents:
+**More than two.** Each `@` adds an item to the result. Combine the conditions with `&`, each in its own parentheses:
 
 ```python
 from sqlite_shelve import Connection
@@ -398,21 +399,16 @@ from sqlite_shelve import Connection
 with Connection() as conn:
     users, orders = conn.table("users"), conn.table("orders")
     users.append(uid="u1", city="HK")
-    users.append(uid="u2", city="LDN")
     orders.append(user="u1", total=30)
-    orders.append(user="u2", total=80)
-
-    sales = (orders @ users)[orders.user == users.uid]
-    for order, user in sales[users.city == "HK"]:
-        print(order["total"], user["city"])  # 30 HK
-
-    notes = conn.shelve("notes")  # any Python objects
+    notes = conn.shelve("notes")
     notes["u1"] = ["pays late"]
-    for order, user, note in (orders @ users @ notes)[(orders.user == users.uid) & (users.uid == notes.key)]:
+
+    matches = (orders @ users @ notes)[(orders.user == users.uid) & (users.uid == notes.key)]
+    for order, user, note in matches:
         print(order["total"], user["city"], note)  # 30 HK ['pays late']
 ```
 
-The condition says how the rows match, so using `orders @ users` without one raises `TypeError`. To keep rows with no match, use `join(..., how="left")`.
+A filtered join on indexed columns is much faster than a Python loop. To read everything, a loop over a dict is faster. More in [table.md](doc/table.md#joins).
 
 ### See the SQL behind a query
 
