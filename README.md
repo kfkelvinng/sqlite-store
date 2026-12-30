@@ -191,6 +191,29 @@ with Connection("store.db") as a, Connection("store.db") as b:
 
 More in [acquire.md](doc/acquire.md): four worker processes sharing a job list, and what happens when a worker crashes.
 
+### Use it from asyncio
+
+`AsyncConnection` works on a thread of its own, so the event loop keeps running. Write ordinary functions that take a connection, and `run()` them:
+
+```python
+import asyncio
+from sqlite_shelve import AsyncConnection
+
+def add_visit(conn, url):                # an ordinary function, using the ordinary API
+    visits = conn.shelve("visits")
+    visits[url] = visits.get(url, 0) + 1
+    return visits[url]
+
+async def main():
+    async with AsyncConnection("store.db") as db:
+        await asyncio.gather(*(db.run(add_visit, "/home") for _ in range(100)))
+        print(await db.run(add_visit, "/home"))  # 101 the first time
+
+asyncio.run(main())
+```
+
+Each `run()` is saved when the function returns, and undone if it raises an error. Nothing gets in between its steps, so no visit is lost. Return finished results, such as `list(rows)`. More in [asyncio.md](doc/asyncio.md).
+
 ### Documents: query JSON
 
 Document shelves store values as JSON text, so you can find them by field. They use SQLite's JSON functions and indexes when available, and filter in Python when not.
