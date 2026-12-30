@@ -1040,6 +1040,17 @@ class Table(_Store):
         return f"INSERT INTO {self._sql_name} ({names}) VALUES ({', '.join('?' for _ in keys)})"
 
     # reading
+    def _check_columns(self, expr: Optional[Expr]):
+        """Refuse another table's columns, which would be looked up in this table and mostly read as missing."""
+        for leaf in expr._leaves() if expr is not None else ():
+            # a column from another object for the same table is fine; a shelf's .key raises when compiled
+            if isinstance(leaf, _Col) and leaf.store is not None \
+                    and leaf.store.table_name.lower() != self.table_name.lower():
+                raise ValueError(
+                    f"column {leaf.name!r} belongs to the table {leaf.store.table_name!r}, but this query only "
+                    f"reads {self.table_name!r}. To match rows of both, use join(), such as "
+                    "orders.join(users, orders.user == users.uid)")
+
     def _where(self, condition: Optional[Expr], existing: set, inline=False):
         if condition is None:
             return "", []
@@ -1142,6 +1153,8 @@ class Selection:
 
     def __init__(self, table: Table, condition: Optional[Expr], columns: Optional[list] = None,
                  order: Tuple[Expr, ...] = (), desc: bool = False, limit: Optional[int] = None):
+        for expr in (condition, *order):
+            table._check_columns(expr)
         self._table, self._condition, self._columns = table, condition, columns
         self._order, self._desc, self._limit = order, desc, limit
 
@@ -1234,8 +1247,10 @@ class Selection:
     # aggregates: one SQL query each, which uses an index when SQLite can
     def _aggregate(self, template: str, column):
         t = self._table
+        column = _column(column)
+        t._check_columns(column)
         existing = t._all_columns()
-        value_sql, value_params = _column(column)._compile(existing)
+        value_sql, value_params = column._compile(existing)
         where, params = t._where(self._filter(), existing)
         sql = f"SELECT {template.format(value_sql)} FROM {t._sql_name}{where}"
         return t._conn.execute(sql, value_params + params).fetchone()[0]
