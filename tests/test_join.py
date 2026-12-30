@@ -266,3 +266,83 @@ def test_values_changed_while_looping(site):
         if hit["id"] == 2:
             del pages["/a"]
     assert seen == [(1, None), (2, "new")]  # the match for id 4 is gone
+
+
+def test_matmul_gives_the_same_matches_as_join(shop):
+    conn, orders, users = shop
+    j = (orders @ users)[orders.user == users.uid]
+    k = orders.join(users, orders.user == users.uid)
+    assert list(j) == list(k) and pairs(j) == [(1, 2), (2, 1), (4, 1)]
+    assert len(j) == 3 and "3 matches" in repr(j)
+    assert pairs(j[users.city == "HK"]) == pairs((orders @ users)[(orders.user == users.uid) & (users.city == "HK")])
+    assert list(j[orders.total > 15].select(orders.total + 1, users.city)) == [(81, "LDN"), (31, "HK")]
+    assert conn._conn.execute(j.sql).fetchall() == conn._conn.execute(k.sql).fetchall()
+
+
+def test_matmul_uses_the_same_plan_as_join(shop):
+    conn, orders, users = shop
+    users.create_index("uid")
+    orders.create_index("user")
+    j = (orders @ users)[orders.user == users.uid][users.city == "HK"]
+    k = orders.join(users, orders.user == users.uid)[users.city == "HK"]
+    assert j.explain().uses_index and j.explain().plan == k.explain().plan
+
+
+def test_matmul_with_several_stores(site):
+    conn, hits, pages, people = site
+    logs = conn.table("logs")
+    logs.append(hit=1, who="x")
+    expected = [m[0]["id"] for m in hits.join(pages, hits.url == pages.key)]
+    j = (hits @ pages)[hits.url == pages.key]
+    assert expected and [m[0]["id"] for m in j] == expected
+    assert list(j) == list(hits.join(pages, hits.url == pages.key))
+    three = (hits @ pages @ logs)[(hits.url == pages.key) & (logs.hit == hits.id)]
+    assert list(three) == list(hits.join(pages, hits.url == pages.key).join(logs, logs.hit == hits.id))
+
+
+def test_matmul_joins_a_table_to_itself():
+    with ss.Connection() as conn:
+        staff, bosses = conn.table("emp"), conn.table("emp")
+        staff.extend([{"name": "Ann"}, {"name": "Bob", "boss": 1}])
+        assert [(a["name"], b["name"]) for a, b in (staff @ bosses)[staff.boss == bosses.id]] == [("Bob", "Ann")]
+
+
+def test_matmul_with_join(shop):
+    conn, orders, users = shop
+    notes = conn.table("notes")
+    notes.append(city="HK", text="n")
+    both = (orders @ users).join(notes, users.city == notes.city, how="left")[orders.user == users.uid]
+    assert pairs(both) == [(1, 2, None), (2, 1, 1), (4, 1, 1)]
+    assert pairs((orders.join(users, orders.user == users.uid) @ notes)[notes.city == users.city]) == [(2, 1, 1), (4, 1, 1)]
+    # the condition can also be in a later join
+    assert len((orders @ users).join(notes, (orders.user == users.uid) & (users.city == notes.city))) == 2
+
+
+def test_matmul_needs_a_condition(shop):
+    conn, orders, users = shop
+    notes = conn.table("notes")
+    j = orders @ users
+    assert "needs a condition" in repr(j)
+    for use in (len, list, lambda j: list(iter(j)), lambda j: j.sql, lambda j: j.explain(),
+                lambda j: j.select(orders.total), lambda j: list(j[orders.total > 5])):
+        with pytest.raises(TypeError, match="which rows of 'users' match"):
+            use(j)
+    with pytest.raises(TypeError, match="which rows of 'notes' match"):
+        list((orders @ users @ notes)[orders.user == users.uid])
+
+
+def test_bad_matmul(shop):
+    conn, orders, users = shop
+    for bad in (5, "users", users[users.city == "HK"], orders @ users):
+        with pytest.raises(TypeError, match="unsupported operand"):
+            orders @ bad
+    with pytest.raises(TypeError, match="unsupported operand"):
+        conn.shelve("s") @ orders
+    with pytest.raises(ValueError, match="open it twice"):
+        orders @ orders
+    with pytest.raises(ValueError, match="then filter"):
+        (orders @ users)[orders.user == users.uid] @ conn.table("notes")
+    with pytest.raises(ValueError, match="isn't part of this join"):
+        (orders @ users)[orders.user == conn.table("notes").x]
+    with ss.Connection() as other, pytest.raises(ValueError, match="same Connection"):
+        orders @ other.table("users")
