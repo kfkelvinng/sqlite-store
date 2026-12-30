@@ -70,7 +70,7 @@ One file can hold many of each, under different names.
 **Know before you start:**
 - **Nothing is saved until `flush()`,** `close()` or the end of a `with` block. A crash loses the writes since then.
 - **Only open shelves you trust.** Shelf values are unpickled when they're read, and unpickling untrusted data can run arbitrary code, as with Python's own `shelve`. Documents and tables never unpickle.
-- **It's thread-safe when each thread opens its own `Connection`.** Don't share one between threads: writes can be lost. The same goes for processes, and all of them can use the same file on one machine. Call `flush()` soon after writing, because others wait to write until you do.
+- **It's thread-safe when each thread opens its own `Connection`.** Don't share one between threads: writes can be lost ([how to use threads](doc/reference.md#threads)). The same goes for processes, and all of them can use the same file on one machine. Call `flush()` soon after writing, because others wait to write until you do.
 - **It's young.** The API can still change between 0.x releases; the [release notes](https://github.com/kfkelvinng/sqlite-store/releases) say when it does.
 
 The rest are in [Limitations](doc/reference.md#limitations).
