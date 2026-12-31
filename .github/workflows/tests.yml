@@ -30,8 +30,8 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install pytest and the optional compressors
-        run: python -m pip install pytest "backports.zstd; python_version < '3.14'" lz4 brotli
+      - name: Install pytest, Hypothesis and the optional compressors
+        run: python -m pip install pytest hypothesis "backports.zstd; python_version < '3.14'" lz4 brotli
 
       - name: Run tests
         run: python -m pytest -v
