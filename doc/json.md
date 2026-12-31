@@ -96,6 +96,7 @@ with Connection("store.db") as conn:
 - **Indexes.** `create_index("address.city")` adds an index on `json_extract(DATA, '$."address"."city"')`, which `find()` on that field uses. Characters outside ASCII are written as JSON escapes (`\u00e9`) where SQLite needs that to find them. It needs SQLite's JSON functions. Without them it raises `JsonUnavailableError` rather than indexing a Python function, which would break writes from any connection that lacks it.
 - **Caveat.** Once a table has a JSON index, writing to it needs an SQLite with JSON functions.
 - **Joins on decimal numbers.** Older versions of SQLite (seen on 3.37 and 3.42) can get the last digit of a 16–17 digit number in a document slightly wrong. `find()` corrects for this, but a join on `docs.field()` compares in SQL only, so it can miss such numbers. Text, whole numbers and numbers with few decimals aren't affected.
+- **Null characters in field names.** Newer versions of SQLite compare field names only up to a null character. If one document has both `"a"` and `"a\u0000b"`, `find()` in SQL may miss it when searching for either. Null characters in values are fine.
 - **Speed.** Without JSON functions, or for fields without an index, `find()` reads every document in the shelve.
 
 ## Background

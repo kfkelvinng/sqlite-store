@@ -171,7 +171,8 @@ TestShelf.settings = MACHINES
 # --- documents: SQL, SQL with an index and Python all find the same -----------
 
 TEXT = st.text(max_size=5) | st.sampled_from(["x\0y", "x\0", "x", "\0"])
-FIELDS = st.sampled_from(["a", "b", "a b", "é", "城市", "a\tb", "a\0b", "$", "0"])
+# No "a\0b": newer versions of SQLite take it for "a" when a document has both, as json.md says
+FIELDS = st.sampled_from(["a", "b", "a b", "é", "城市", "a\tb", "$", "0"])
 SCALARS = (st.none() | st.booleans() | st.integers(-3, 3) | st.sampled_from([0.5, 1.0, -0.0, "", "1", "a", "null", "é", "[]"])
            | INT64 | st.integers() | st.sampled_from([2 ** 63, 2 ** 64, 2 ** 64 + 1, 2.0 ** 64, 10 ** 400])
            | FLOATS | TEXT)
