@@ -170,11 +170,11 @@ TestShelf.settings = MACHINES
 
 # --- documents: SQL, SQL with an index and Python all find the same -----------
 
-# Only text without a null character: see test_known_differences_between_sql_and_python
-TEXT = st.text(st.characters(codec="utf-8", exclude_characters="\0"), max_size=5)
-FIELDS = st.sampled_from(["a", "b", "a b", "é", "$", "0"])
+TEXT = st.text(max_size=5) | st.sampled_from(["x\0y", "x\0", "x", "\0"])
+FIELDS = st.sampled_from(["a", "b", "a b", "é", "城市", "a\tb", "a\0b", "$", "0"])
 SCALARS = (st.none() | st.booleans() | st.integers(-3, 3) | st.sampled_from([0.5, 1.0, -0.0, "", "1", "a", "null", "é", "[]"])
-           | INT64 | FLOATS | TEXT)
+           | INT64 | st.integers() | st.sampled_from([2 ** 63, 2 ** 64, 2 ** 64 + 1, 2.0 ** 64, 10 ** 400])
+           | FLOATS | TEXT)
 VALUES = st.recursive(SCALARS, lambda inner: st.lists(inner, max_size=2)
                       | st.dictionaries(FIELDS, inner, max_size=3), max_leaves=5)
 DOCUMENTS = st.dictionaries(FIELDS, VALUES, max_size=4) | VALUES
@@ -199,12 +199,6 @@ def fields_of(doc, prefix=""):
         yield prefix + name, value
 
 
-def known_difference(field, value):
-    """Searches that find() gets wrong in SQL: test_known_differences_between_sql_and_python has them."""
-    return not (field.isascii() and field.isprintable()) or (
-        isinstance(value, float) and value != 0 and not (1e-5 < abs(value) < 1e15 and float(f"{value:.15g}") == value))
-
-
 def equal(found, wanted):
     """find()'s rule, from json.md: as in Python, but only for single values."""
     if found is MISSING or isinstance(found, (list, dict)):
@@ -216,9 +210,8 @@ def equal(found, wanted):
 @given(data=st.data(), docs=st.dictionaries(KEYS, DOCUMENTS, max_size=5))
 def test_find_matches_python(data, docs):
     # mostly look for what the documents have, or almost every search would find nothing
-    present = [pair for doc in docs.values() for pair in fields_of(doc) if not known_difference(*pair)]
-    pairs = st.tuples(st.lists(FIELDS, min_size=1, max_size=2).map(".".join), SCALARS).filter(
-        lambda pair: not known_difference(*pair))
+    present = [pair for doc in docs.values() for pair in fields_of(doc)]
+    pairs = st.tuples(st.lists(FIELDS, min_size=1, max_size=2).map(".".join), SCALARS)
     if present:
         pairs = st.sampled_from(present) | st.sampled_from(present) | pairs
     where = dict(data.draw(st.lists(pairs, max_size=2), label="where"))
@@ -232,31 +225,6 @@ def test_find_matches_python(data, docs):
                 stored.create_index(field)
             assert dict(stored.items()) == docs
             assert dict(stored.find(where)) == expected, f"sql_json={sql_json}, index={index}"
-
-
-@pytest.mark.skipif(not HAS_JSON, reason="needs SQLite's JSON functions")
-@pytest.mark.xfail(raises=(AssertionError, OverflowError),
-                   reason="find() in SQL differs from Python here, on this version of SQLite")
-@pytest.mark.parametrize("doc, where, found", [
-    ({"é": 1}, {"é": 1}, True),
-    ({"a\tb": 1}, {"a\tb": 1}, True),
-    ({"a": 14.455526098472493}, {"a": 14.455526098472493}, True),
-    ({"a": "x\0y"}, {"a": "x\0y"}, True),
-    ({"a": "x\0y"}, {"a": "x"}, False),
-    ({"a": 2 ** 64}, {"a": 2 ** 64}, True),
-], ids=["accented field", "field with a tab", "17-digit number", "null character", "text before a null character",
-        "number over 64 bits"])
-def test_known_differences_between_sql_and_python(doc, where, found):
-    """Bugs these tests have found that aren't fixed. A newer SQLite may not have them all."""
-    with ss.Connection(sql_json=False) as conn:
-        docs = conn.documents()
-        docs["k"] = doc
-        if bool(list(docs.find(where))) != found:
-            raise RuntimeError("find() in Python is wrong too")
-    with ss.Connection(sql_json=True) as conn:
-        docs = conn.documents()
-        docs["k"] = doc
-        assert bool(list(docs.find(where))) == found
 
 
 # --- a table is a list of rows ------------------------------------------------

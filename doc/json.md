@@ -92,9 +92,10 @@ with Connection("store.db") as conn:
   - `None` matches a field that is present and `null`, not a missing field.
   - Numbers compare as in Python: `30 == 30.0`, and JSON `true` equals `1`. A string never matches a number, an object or an array.
   - Field names are dot-separated and can't contain `.`, quotes or backslashes.
-- **Choosing SQL or Python.** `Connection(sql_json=None)` (the default) checks whether SQLite has JSON functions and uses them if so. `sql_json=False` always filters in Python. `sql_json=True` requires them and raises `JsonUnavailableError` otherwise. `conn.sql_json` says which mode is in use. Both modes return the same results; the tests run every query both ways.
-- **Indexes.** `create_index("address.city")` adds an index on `json_extract(DATA, '$."address"."city"')`, which `find()` on that field uses. It needs SQLite's JSON functions. Without them it raises `JsonUnavailableError` rather than indexing a Python function, which would break writes from any connection that lacks it.
+- **Choosing SQL or Python.** `Connection(sql_json=None)` (the default) checks whether SQLite has JSON functions and uses them if so. `sql_json=False` always filters in Python. `sql_json=True` requires them and raises `JsonUnavailableError` otherwise. `conn.sql_json` says which mode is in use. `find()` returns the same results in both modes: SQL narrows the search down, and Python checks each document it finds, because older versions of SQLite read a few values inexactly. The tests run every query both ways.
+- **Indexes.** `create_index("address.city")` adds an index on `json_extract(DATA, '$."address"."city"')`, which `find()` on that field uses. Characters outside ASCII are written as JSON escapes (`\u00e9`) where SQLite needs that to find them. It needs SQLite's JSON functions. Without them it raises `JsonUnavailableError` rather than indexing a Python function, which would break writes from any connection that lacks it.
 - **Caveat.** Once a table has a JSON index, writing to it needs an SQLite with JSON functions.
+- **Joins on decimal numbers.** Older versions of SQLite (seen on 3.37 and 3.42) can get the last digit of a 16–17 digit number in a document slightly wrong. `find()` corrects for this, but a join on `docs.field()` compares in SQL only, so it can miss such numbers. Text, whole numbers and numbers with few decimals aren't affected.
 - **Speed.** Without JSON functions, or for fields without an index, `find()` reads every document in the shelve.
 
 ## Background

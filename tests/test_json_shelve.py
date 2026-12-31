@@ -177,6 +177,80 @@ def test_index_works_for_other_connections(tmp_path):
         assert [n for n, _ in conn.documents().find(age=5)] == ["x"]
 
 
+# Values and names that some versions of SQLite read differently from Python
+TRICKY = [
+    ({"é": 1}, {"é": 1}, True),
+    ({"城市": {"区": "x"}}, {"城市.区": "x"}, True),
+    ({"\U0001f600": 1}, {"\U0001f600": 1}, True),
+    ({"a\tb": 1}, {"a\tb": 1}, True),
+    ({"a\0b": 1}, {"a\0b": 1}, True),
+    ({"a\0b": 1}, {"a": 1}, False),
+    ({"\ud800": 1}, {"\ud800": 1}, True),
+    ({"a": 14.455526098472493}, {"a": 14.455526098472493}, True),
+    ({"a": 14.455526098472493}, {"a": 14.455526098472495}, False),
+    ({"a": 5e-324}, {"a": 5e-324}, True),
+    ({"a": 5e-324}, {"a": 0}, False),
+    ({"a": 1.7976931348623157e308}, {"a": 1.7976931348623157e308}, True),
+    ({"a": -1.7976931348623157e308}, {"a": -1.7976931348623157e308}, True),
+    ({"a": 1.7976931348623157e308}, {"a": float("inf")}, False),
+    ({"a": 1.5}, {"a": float("nan")}, False),
+    ({"a": 2 ** 53 + 1}, {"a": 2 ** 53 + 1}, True),
+    ({"a": 2 ** 53 + 1}, {"a": 2.0 ** 53}, False),
+    ({"a": 1e18}, {"a": 10 ** 18}, True),
+    ({"a": 123456789012345680.0}, {"a": 123456789012345680}, True),
+    ({"a": 2 ** 63 - 1}, {"a": 2 ** 63 - 1}, True),
+    ({"a": -2 ** 63}, {"a": -2 ** 63}, True),
+    ({"a": 2 ** 64}, {"a": 2 ** 64}, True),
+    ({"a": 2 ** 64}, {"a": 2 ** 64 + 1}, False),
+    ({"a": 2 ** 64}, {"a": 2.0 ** 64}, True),
+    ({"a": 10 ** 400}, {"a": 10 ** 400}, True),
+    ({"a": -10 ** 400}, {"a": -10 ** 400}, True),
+    ({"a": "x\0y"}, {"a": "x\0y"}, True),
+    ({"a": "x\0y"}, {"a": "x"}, False),
+    ({"a": "x"}, {"a": "x\0y"}, False),
+    ({"a": "x\ud800"}, {"a": "x\ud800"}, True),
+]
+
+
+@pytest.mark.parametrize("sql_json, index", [
+    (False, False),
+    pytest.param(True, False, marks=needs_json),
+    pytest.param(True, True, marks=needs_json),
+])
+@pytest.mark.parametrize("doc, where, found", TRICKY, ids=lambda v: ascii(v)[:40])
+def test_find_reads_tricky_values_as_python_does(doc, where, found, sql_json, index):
+    with ss.Connection(sql_json=sql_json) as conn:
+        docs = conn.documents()
+        docs["k"] = doc
+        docs["other"] = {"b": 1}
+        if index:
+            for field in where:
+                docs.create_index(field)
+        assert dict(docs.find(where)) == ({"k": doc} if found else {})
+
+
+@needs_json
+@pytest.mark.parametrize("field, value", [("a", 3), ("a", 0.1), ("a", 2 ** 60), ("a", 2 ** 70), ("a", "x"), ("a", "x\0y"), ("é", 1),
+                                          ("a\0b", 1)], ids=ascii)
+def test_find_uses_the_index_for_tricky_values(field, value):
+    with ss.Connection() as conn:
+        docs = conn.documents()
+        name = docs.create_index(field)
+        docs["k"] = {field: value}
+        with conn.trace(explain=True) as statements:
+            assert list(docs.find({field: value})) == [("k", {field: value})]
+        assert name in str(statements)
+
+
+@needs_json
+def test_join_on_a_field_name_outside_ascii():
+    with ss.Connection() as conn:
+        t, docs = conn.table("t"), conn.documents()
+        t.append(city="HK")
+        docs["k"] = {"城市": "HK"}
+        assert [doc for _, doc in t.join(docs, t.city == docs.field("城市"))] == [{"城市": "HK"}]
+
+
 # --- JSON detection ----------------------------------------------------------
 
 def test_sql_json_detection():

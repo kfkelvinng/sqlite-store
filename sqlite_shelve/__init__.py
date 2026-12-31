@@ -2,9 +2,11 @@ __version__ = "0.9.0"
 
 import pickle
 import dataclasses
+import functools
 import itertools
 import json
 import logging
+import math
 import re
 import time
 
@@ -585,12 +587,54 @@ _FIELD_PART = re.compile(r'^[^."\'\\]+$')
 _SCALARS = (str, int, float, bool, type(None))
 
 
+@functools.lru_cache(maxsize=None)
+def _reads_escaped_names() -> bool:
+    """True if this SQLite finds a field stored as "\\u00e9" by its plain name. Older versions compare the text as it is."""
+    conn = sqlite3.connect(":memory:")
+    try:
+        found, = conn.execute("SELECT json_extract(?, ?)", ['{"\\u00e9":1}', '$."\u00e9"']).fetchone()
+        return found == 1
+    except sqlite3.OperationalError:
+        return False  # no JSON functions
+    finally:
+        conn.close()
+
+
 def _json_path(field: str) -> str:
     """Turn a dotted field name like "address.city" into a JSON path, $."address"."city"."""
     parts = field.split(".")
     if not field or not all(_FIELD_PART.match(p) for p in parts):
         raise ValueError(f"invalid field {field!r}: use dot-separated names without quotes ' \" or backslashes")
-    return "$." + ".".join(f'"{p}"' for p in parts)
+
+    def quoted(part):
+        escaped = json.dumps(part)  # how _encode stores it: the same, except for characters outside ASCII and controls
+        if escaped[1:-1] == part:
+            return escaped
+        try:
+            part.encode()
+        except UnicodeEncodeError:  # half of a surrogate pair, which SQL text can't hold
+            return escaped
+        # plain where that works, to keep using the indexes earlier releases made there
+        return f'"{part}"' if "\0" not in part and _reads_escaped_names() else escaped
+    return "$." + ".".join(map(quoted, parts))
+
+
+def _read_as(value) -> Tuple[str, list]:
+    """SQL, and its parameters, for every number SQLite may read when a document's field equals value.
+
+    Older versions can get the last digit of a float in JSON slightly wrong, and
+    all of them read whole numbers over 64 bits as floats.
+    """
+    if isinstance(value, int) and -2 ** 63 <= value < 2 ** 63:
+        return "= ?", [value]  # these are read exactly, also when stored as a float such as 1e18
+    try:
+        value = float(value)
+    except OverflowError:
+        value = math.inf if value > 0 else -math.inf
+    if abs(value) > 1e308:  # it may be read as infinity
+        return "BETWEEN ? AND ?", [1e308, math.inf] if value > 0 else [-math.inf, -1e308]
+    margin = abs(value) * 1e-14 + 1e-307  # at least 10 times the largest error measured
+    return "BETWEEN ? AND ?", [value - margin, value + margin]
 
 
 class JsonShelve(SqliteShelve[Any]):
@@ -649,6 +693,8 @@ class JsonShelve(SqliteShelve[Any]):
         return _Field(self, path)
 
     def _find_sql(self, criteria, paths):
+        # SQLite narrows the search down, and _filter decides: some versions read a
+        # few values from JSON inexactly, so these conditions may let too much through
         conditions, params = [], []
         for field, value in criteria.items():
             # Paths are validated and inlined (not bound), so the expression
@@ -656,19 +702,34 @@ class JsonShelve(SqliteShelve[Any]):
             path = paths[field]
             if value is None:
                 conditions.append(f"json_type(DATA, '{path}') = 'null'")
+            elif isinstance(value, str):
+                try:
+                    value.encode()
+                except UnicodeEncodeError:
+                    pass  # half of a surrogate pair, which can't be passed to SQLite
+                else:
+                    # older versions read text only up to a null character
+                    texts = [value, value.split("\0")[0]] if "\0" in value else [value]
+                    conditions.append(f"json_extract(DATA, '{path}') IN ({', '.join('?' * len(texts))})")
+                    params.extend(texts)
+                # json_extract returns objects and arrays as JSON text;
+                # don't let that text match a string value
+                conditions.append(f"json_type(DATA, '{path}') = 'text'")
             else:
-                conditions.append(f"json_extract(DATA, '{path}') = ?")
-                params.append(value)
-                if isinstance(value, str):
-                    # json_extract returns objects and arrays as JSON text;
-                    # don't let that text match a string value
-                    conditions.append(f"json_type(DATA, '{path}') = 'text'")
+                test, numbers = _read_as(value)
+                conditions.append(f"json_extract(DATA, '{path}') {test}")
+                params.extend(numbers)
         sql = f"SELECT NAME, DATA FROM {self._sql_name}"
         if conditions:
             sql += " WHERE " + " AND ".join(conditions)
-        return map(lambda x: (x[0], self._decode(x[1])), self._conn.execute(sql, params))
+        return self._filter(((name, self._decode(data)) for name, data in self._conn.execute(sql, params)), criteria)
 
     def _find_python(self, criteria):
+        return self._filter(self.items(), criteria)
+
+    @staticmethod
+    def _filter(items, criteria):
+        """The (name, document) pairs whose fields equal the given values: the rule that find() follows."""
         missing = object()
 
         def lookup(doc, field):
@@ -690,7 +751,7 @@ class JsonShelve(SqliteShelve[Any]):
                     return False
             return True
 
-        return ((name, doc) for name, doc in self.items() if matches(doc))
+        return ((name, doc) for name, doc in items if matches(doc))
 
     def create_index(self, field: str) -> str:
         """Index a field so find() on it doesn't scan every document. Returns the index name.
